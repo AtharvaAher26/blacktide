@@ -7,6 +7,7 @@ const cellOf = (v) => Math.max(0, Math.min(N - 1, Math.floor(v + HALF)));
 
 export class Nav {
   constructor(map) {
+    this.n = N; this.half = HALF;
     this.blocked = new Uint8Array(N * N);
     for (let iz = 0; iz < N; iz++) {
       for (let ix = 0; ix < N; ix++) if (map.height(center(ix), center(iz)) < 0.3) this.blocked[iz * N + ix] = 1;
