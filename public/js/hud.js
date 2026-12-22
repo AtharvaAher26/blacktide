@@ -406,6 +406,7 @@ export class HUD {
       g.fillRect(-3, -5, 6, 10);
       g.restore();
     }
+    if (state.redZone) { g.save(); g.beginPath(); g.arc(P(state.redZone[0]), P(state.redZone[1]), state.redZone[2] * scale, 0, 7); g.fillStyle = 'rgba(220,40,30,0.30)'; g.fill(); g.restore(); circle(state.redZone[0], state.redZone[1], state.redZone[2], '#ff3b30', 2.5); }
     for (const b of state.buys) icon(b[0], b[2], '$', '#6fe37a');
     for (const k of state.contracts) icon(k.x, k.z, k.type[0].toUpperCase(), '#f4c13d');
     for (const d of state.drops) icon(d.x, d.z, '▣', '#ff5a48');

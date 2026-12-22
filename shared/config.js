@@ -2,9 +2,9 @@
 export const MAP_SEED = 20261222;
 export const TICK_RATE = 30;
 export const SNAP_RATE = 20;
-export const LOBBY_SIZE = 64; // total match capacity: human players + bots filling empty slots
+export const LOBBY_SIZE = 100; // total match capacity: human players + bots filling empty slots
 export const MODES = { solo: 1, duos: 2, quads: 4 };
-export const VARIANTS = { br: { size: 64 }, night: { size: 64 }, fast: { size: 24 }, tdm: { size: 32 } };
+export const VARIANTS = { br: { size: 100 }, night: { size: 100 }, fast: { size: 24 }, tdm: { size: 32 }, arena: { size: 8 } };
 export const ATTACHMENTS = {
   scope: { name: '3x Scope', zoom: 1.9, spread: 0.75 },
   grip: { name: 'Angled Grip', spread: 0.72, recoil: 0.7 },
@@ -78,12 +78,12 @@ export const LOADOUTS = [
 
 export const ZONE_START_R = 430;
 export const ZONE_PHASES = [
-  { wait: 60, shrink: 50, r: 230, dps: 4 },
-  { wait: 40, shrink: 40, r: 140, dps: 6 },
-  { wait: 35, shrink: 35, r: 80, dps: 9 },
-  { wait: 30, shrink: 30, r: 42, dps: 13 },
-  { wait: 22, shrink: 28, r: 18, dps: 17 },
-  { wait: 15, shrink: 30, r: 0.5, dps: 24 },
+  { wait: 150, shrink: 90, r: 240, dps: 3 },
+  { wait: 110, shrink: 80, r: 150, dps: 5 },
+  { wait: 90, shrink: 70, r: 88, dps: 8 },
+  { wait: 75, shrink: 60, r: 42, dps: 12 },
+  { wait: 60, shrink: 50, r: 18, dps: 16 },
+  { wait: 45, shrink: 60, r: 0.5, dps: 24 },
 ];
 
 export const DIFFICULTY = {

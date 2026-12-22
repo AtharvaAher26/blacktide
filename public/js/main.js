@@ -433,7 +433,7 @@ function startGame(m) {
   setScreen('game');
   if (m.resumed) hud.announce('RECONNECTED', 'You are back in the fight');
   else {
-    hud.announce(G.variant === 'tdm' ? 'DOWNTOWN TDM' : G.variant === 'night' ? 'KESTREL ISLAND — NIGHT' : G.variant === 'fast' ? 'FAST MATCH — 24 OPERATORS' : 'KESTREL ISLAND', G.variant === 'tdm' ? 'First team to 50 kills' : 'Press SPACE to jump · M for the map');
+    hud.announce(G.variant === 'arena' ? 'ARENA 4V4' : G.variant === 'tdm' ? 'DOWNTOWN TDM' : G.variant === 'night' ? 'KESTREL ISLAND — NIGHT' : G.variant === 'fast' ? 'FAST MATCH — 24 OPERATORS' : 'KESTREL ISLAND', G.variant === 'arena' ? 'First team to 30 kills · respawn rounds' : G.variant === 'tdm' ? 'First team to 50 kills' : 'Press SPACE to jump · M for the map');
     sound.say('Welcome to Kestrel Island. Jump when ready.');
     setTimeout(() => hud.announce('TIP', 'Z ping · 5-8 quick chat · Downtown has best loot'), 45000);
   }
@@ -449,7 +449,7 @@ function onSnapshot(m) {
   const me = m.me;
   G.me = me;
   G.squad = m.squad;
-  G.zone = m.z;
+  G.zone = m.z; G.redZone = m.rz ?? null;
   G.contract = m.k ?? null;
   G.gul = m.g ?? null;
   G.view = m.view ?? null;
@@ -1212,7 +1212,7 @@ function updateHud(dt, t, inGas, firstPerson) {
   if (G.mapAcc > 0.033) {
     G.mapAcc = 0;
     const state = {
-      pos: view, yaw, zone: G.zone, buys: map.buyStations, contracts: [...entities.contracts.values()], drops: entities.drops,
+      pos: view, yaw, zone: G.zone, redZone: G.redZone, buys: map.buyStations, contracts: [...entities.contracts.values()], drops: entities.drops,
       uav: G.uav && t < G.uav.until ? G.uav.pts : [], pings: G.pings.map((p) => ({ x: p.p.x, z: p.p.z, color: p.color })), objective, mates,
       plane: s === ST.PLANE ? [b.x, b.y, b.z] : null, planeFrom: G.plane.from, planeTo: G.plane.to,
       // parked cars and your squad's; an enemy's car stays off the map

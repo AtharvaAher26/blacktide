@@ -1,6 +1,6 @@
 # BLACKTIDE
 
-A first-person multiplayer battle royale that runs in the browser. 64 operators drop onto Kestrel Island; empty slots are filled by bots. Original game, not affiliated with Activision or Call of Duty.
+A first-person multiplayer battle royale that runs in the browser. 100 operators drop onto Kestrel Island; empty slots are filled by bots. Original game, not affiliated with Activision or Call of Duty.
 
 ## Run it
 

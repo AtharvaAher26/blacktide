@@ -192,7 +192,7 @@ export function useStreak(match, a) {
   const ai = a.ai;
   if (!a.streak || a.away !== undefined || match.time < ai.streakT) return;
   ai.streakT = match.time + 1;
-  if (match.time < 100) return; // let everybody land and loot first
+  if (match.time < 180 && match.variant !== 'arena' && match.variant !== 'tdm') return; // let everybody land and loot first
   const seen = ai.seen && match.time - ai.seen.t < 5 ? ai.seen : null;
   if (a.streak === 'uav') {
     if (a.squad.uavUntil < match.time && (seen || match.rand() < 0.04)) match.onStreak(a, { p: [0, 0, 0] });

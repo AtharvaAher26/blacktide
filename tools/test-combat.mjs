@@ -3,7 +3,7 @@ import { ST, FL } from '../shared/config.js';
 const hub={matches:new Set(),join(){}}; const client=n=>({name:n,ws:{readyState:1,send(){}},out:[],actor:null,match:null});
 let fails=0; const check=(n,ok,x='')=>{console.log(`${ok?'PASS':'FAIL'} ${n} ${x}`); if(!ok)fails++;};
 const m=new Match(hub,'combat','quads','regular','br'); const c=client('Tester'); m.addClient(c); m.start();
-check('roster64',m.actors.length===64);
+check('roster100',m.actors.length===100);
 const a=c.actor; a.state=ST.GROUND; a.x=0;a.z=0;a.y=Math.max(0,MAP.height(0,0))+0.1; a.yaw=0;
 const foe=m.actors.find(x=>x.squad!==a.squad); foe.state=ST.GROUND; foe.x=0;foe.z=-8;foe.y=a.y; foe.health=150;foe.armor=0;
 const knives=a.knives; m.onKnife(a,{d:[0,0,-1]}); check('throwing knife hits',a.knives===knives-1 && foe.state!==ST.GROUND,`state=${foe.state}`);
