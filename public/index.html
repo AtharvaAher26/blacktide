@@ -17,18 +17,20 @@
 </div>
 
 <div id="menu" class="screen hidden">
+  <header class="topbar"><div class="topbrand"><span class="mark"></span>BLACKTIDE</div><nav><span class="on">PLAY</span><span>OPERATOR</span><span>LOADOUT</span><span>SEASON 01</span></nav><div class="serverpill"><i></i>KESTREL ISLAND · ONLINE</div></header>
   <div class="menu-left">
     <div class="brand">
       <div class="kicker">SEASON 01 · KESTREL ISLAND</div>
       <h1>BLACK<em>TIDE</em></h1>
       <h2>MULTIPLAYER BATTLE ROYALE</h2>
+      <div class="herostats"><span><b>100</b>OPERATORS</span><span><b>5</b>MODES</span><span><b>10–15</b>MIN MATCH</span></div>
     </div>
     <label>CALLSIGN<input id="name" maxlength="16" autocomplete="off" spellcheck="false"></label>
     <div class="field">MODE
       <div class="seg" id="mode"><button data-v="solo">SOLO</button><button data-v="duos">DUOS</button><button data-v="quads">QUADS</button></div>
     </div>
     <div class="field">GAME MODE
-      <div class="seg" id="variant"><button data-v="br">BATTLE ROYALE 100</button><button data-v="night">NIGHT</button><button data-v="fast">FAST 24</button><button data-v="tdm">DOWNTOWN TDM</button><button data-v="arena">ARENA 4V4</button></div>
+      <div class="seg modecards" id="variant"><button data-v="br"><b>BATTLE ROYALE</b><small>100 · Kestrel Island</small></button><button data-v="night"><b>NIGHT OPS</b><small>100 · Low light</small></button><button data-v="fast"><b>FAST DROP</b><small>24 · Quick match</small></button><button data-v="tdm"><b>DOWNTOWN TDM</b><small>32 · Respawn</small></button><button data-v="arena"><b>ARENA 4V4</b><small>8 · First to 30</small></button></div>
     </div>
     <div class="field">BOT DIFFICULTY
       <div class="seg" id="diff"><button data-v="recruit">RECRUIT</button><button data-v="regular">REGULAR</button><button data-v="veteran">VETERAN</button></div>
@@ -37,7 +39,7 @@
     <div class="field">GRAPHICS
       <div class="seg" id="quality"><button data-v="auto">AUTO</button><button data-v="high">HIGH</button><button data-v="medium">MEDIUM</button><button data-v="low">LOW</button></div>
     </div>
-    <button id="deploy" class="cta">DEPLOY</button>
+    <button id="deploy" class="cta"><span>DEPLOY</span><small>ENTER KESTREL ISLAND</small></button>
     <button id="rejoin" class="hidden">REJOIN YOUR MATCH</button>
     <div id="menuerr"></div>
   </div>
@@ -76,8 +78,8 @@
 </div>
 
 <div id="lobby" class="screen hidden">
-  <div class="panel">
-    <h2>PRE-GAME LOBBY</h2>
+  <div class="panel lobby-panel">
+    <div class="kicker">SQUAD UP</div><h2>PRE-GAME LOBBY</h2>
     <div class="sub" id="lobbyinfo"></div>
     <div id="lobbycount"></div>
     <div id="lobbyplayers"></div>
@@ -165,12 +167,12 @@
   </div>
 </div>
 
-<div id="bagmenu" class="overlay hidden"><div class="panel"><h2 id="bagtitle">BAG</h2><div class="cashline" id="bagcap"></div><div class="grid" id="baggrid"></div><div class="hint">Click USE or DROP · Tab / B / Esc to close · heavier bag = slightly slower</div></div></div>
+<div id="bagmenu" class="overlay hidden"><div class="panel wide"><div class="kicker">OPERATOR INVENTORY</div><h2 id="bagtitle">BAG</h2><div class="cashline" id="bagcap"></div><div class="grid" id="baggrid"></div><div class="hint">Click USE or DROP · Tab / B / Esc to close · heavier bag = slightly slower</div></div></div>
 <div id="bigmap" class="overlay hidden"><canvas></canvas><div class="hint">M to close · click to ping</div></div>
-<div id="buymenu" class="overlay hidden"><div class="panel"><h2>BUY STATION</h2><div class="cashline"></div><div class="grid"></div><div class="hint">Click an item or press its number · F to close</div></div></div>
-<div id="loadoutmenu" class="overlay hidden"><div class="panel"><h2>LOADOUT DROP</h2><div class="grid"></div><div class="hint">Click or press 1–4 · F to close</div></div></div>
+<div id="buymenu" class="overlay hidden"><div class="panel wide"><div class="kicker">TACTICAL SUPPLY</div><h2>BUY STATION</h2><div class="cashline"></div><div class="grid"></div><div class="hint">Click an item or press its number · F to close</div></div></div>
+<div id="loadoutmenu" class="overlay hidden"><div class="panel wide"><div class="kicker">CUSTOM CLASS</div><h2>LOADOUT DROP</h2><div class="grid"></div><div class="hint">Click or press 1–4 · F to close</div></div></div>
 <div id="death" class="hidden"><h2></h2><p></p><div class="row"><button id="specnext">NEXT VIEW</button><button id="quit1">LEAVE MATCH</button></div></div>
-<div id="endscreen" class="screen hidden"><div class="panel"><div class="kicker"></div><h1></h1><h3></h3><div class="statgrid"></div><div class="row"><button id="again" class="cta">PLAY AGAIN</button><button id="tomenu">MAIN MENU</button></div></div></div>
+<div id="endscreen" class="screen hidden"><div class="panel end-panel"><div class="kicker"></div><h1></h1><h3></h3><div class="statgrid"></div><div class="row"><button id="again" class="cta">PLAY AGAIN</button><button id="tomenu">MAIN MENU</button></div></div></div>
 <div id="pause" class="overlay hidden">
   <div class="panel">
     <h2>PAUSED</h2>

@@ -208,7 +208,7 @@ export function useStreak(match, a) {
   if (d < 30 || d > 220) return;
   // never on top of our own, and one of ours at a time
   if (a.squad.members.some((m) => m.state !== ST.DEAD && Math.hypot(m.x - seen.x, m.z - seen.z) < 28)) return;
-  if (match.strikes.some((s) => s.owner.squad === a.squad)) return;
+  if (match.strikes.some((s) => s.owner?.squad === a.squad)) return;
   // and go easy on the humans
   const victim = match.byId.get(seen.id);
   if (victim && (!victim.bot || victim.away !== undefined)) {
