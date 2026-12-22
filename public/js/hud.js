@@ -1,6 +1,6 @@
 // DOM heads-up display, minimap, compass, tactical map and in-game menus.
 import * as THREE from 'three';
-import { ST, PLAYER, WEAPONS, RARITY, STREAKS, SHOP, LOADOUTS, AMMO_TYPES } from '../../shared/config.js';
+import { ST, PLAYER, WEAPONS, RARITY, STREAKS, SHOP, LOADOUTS, AMMO_TYPES, PERKS } from '../../shared/config.js';
 import { HALF } from '../../shared/map.js';
 
 const $ = (id) => document.getElementById(id);
@@ -98,9 +98,9 @@ export class HUD {
     document.querySelectorAll('#armorbar b').forEach((b, i) => {
       b.style.width = Math.max(0, Math.min(1, (me.ar - i * 50) / 50)) * 100 + '%';
     });
-    this.set('inv', `<span>▰ ${me.pl} PLATES [4]</span>${me.sr ? '<span style="color:#6fe37a">✚ SELF-REVIVE</span>' : ''}${me.mask > 0 ? `<span style="color:#f4c13d">◒ MASK ${Math.ceil(me.mask)}s</span>` : ''}`, 'innerHTML');
+    this.set('inv', `<span>▰ ${me.pl} PLATES [4]${me.satchel ? ' SATCHEL' : ''}</span>${me.perk ? `<span style="color:#5fe0c8">◆ ${PERKS[me.perk]?.name ?? me.perk}</span>` : ''}${me.sr ? '<span style="color:#6fe37a">✚ SELF-REVIVE</span>' : ''}${me.token ? '<span style="color:#f4c13d">◉ REDEPLOY TOKEN</span>' : ''}${me.sensor ? '<span>[B] PULSE</span>' : ''}${me.mask > 0 ? `<span style="color:#f4c13d">◒ MASK ${Math.ceil(me.mask)}s</span>` : ''}${me.stunned > 0 ? '<span style="color:#ff5a48">STUNNED</span>' : ''}`, 'innerHTML');
     this.set('cash', '$' + me.cash.toLocaleString('en-US'));
-    this.set('streak', me.streak ? `[3] ${STREAKS[me.streak].toUpperCase()}` : '');
+    this.set('streak', me.streaks?.length ? `[3] ${me.streaks.map((s,i)=>`${i===0?'▶':''}${STREAKS[s].toUpperCase()}`).join(' · ')}${me.streaks.length>1?' [Shift+3]':''}` : me.streak ? `[3] ${STREAKS[me.streak].toUpperCase()}` : '');
     const cur = me.w[me.cur];
     if (cur) {
       const def = WEAPONS[cur[0]];
@@ -113,7 +113,7 @@ export class HUD {
     }
     const other = me.w[1 - me.cur];
     this.set('walt', other ? `[${2 - me.cur}] ${WEAPONS[other[0]].name}` : '');
-    this.set('nades', '● '.repeat(me.nades) + (me.nades ? ' FRAG [G]' : ''));
+    this.set('nades', `FRAG ${me.nades} [G] · STUN ${me.stuns ?? 0} [H] · SMOKE ${me.smokes ?? 0} [J] · KNIFE ${me.knives ?? 0} [T]`);
     this.set('kills', String(me.kills));
   }
 
@@ -129,11 +129,12 @@ export class HUD {
     this.set('nades', '');
   }
 
-  squadList(list, myId) {
-    const html = list.length < 2 ? '' : list.map(([id, name, hp, armor, st, downHp, cash]) => {
+  squadList(list, myId, pos) {
+    const html = list.length < 2 ? '' : list.map(([id, name, hp, armor, st, downHp, cash, x, z, y, kills = 0, leader = 0, plates = 0]) => {
       const cls = st === ST.DEAD ? 'dead' : st === ST.DOWNED ? 'down' : '';
-      const tag = st === ST.DEAD ? '☠ ELIMINATED' : st === ST.DOWNED ? '✚ DOWN' : st >= ST.GULAG_WAIT ? 'GULAG' : '$' + cash;
-      return `<div class="mate ${cls}"><div class="n"><span>${esc(name)}${id === myId ? ' (you)' : ''}</span><span>${tag}</span></div><div class="bar arm"><i style="width:${(armor / 150) * 100}%"></i></div><div class="bar"><i style="width:${st === ST.DOWNED ? downHp : (hp / 150) * 100}%"></i></div></div>`;
+      const dist = pos && id !== myId ? ` · ${Math.round(Math.hypot(x-pos.x,z-pos.z))}m` : '';
+      const tag = st === ST.DEAD ? '☠ BUYBACK $4000' : st === ST.DOWNED ? '✚ REVIVE' : st >= ST.GULAG_WAIT ? 'GULAG' : '$' + cash;
+      return `<div class="mate ${cls}"><div class="n"><span>${leader ? '♛ ' : ''}${esc(name)}${id === myId ? ' (you)' : ''}${dist}</span><span>${tag}</span></div><div class="n" style="opacity:.75"><span>HP ${Math.max(0,hp)} · ARM ${Math.max(0,armor)} · ▰${plates}</span><span>${kills} KILLS</span></div><div class="bar arm"><i style="width:${(armor / 150) * 100}%"></i></div><div class="bar"><i style="width:${st === ST.DOWNED ? downHp : (hp / 150) * 100}%"></i></div></div>`;
     }).join('');
     this.set('squad', html, 'innerHTML');
   }
@@ -158,7 +159,7 @@ export class HUD {
 
   feed(ev, myId, mates) {
     const div = document.createElement('div');
-    const w = ev.gas ? 'GAS' : ev.w === 'melee' ? 'MELEE' : ev.w === 'frag' ? 'FRAG' : ev.w === 'airstrike' ? 'AIRSTRIKE' : ev.w === 'cluster' ? 'CLUSTER' : ev.w === 'car' ? 'VEHICLE' : WEAPONS[ev.w]?.name ?? 'DOWN';
+    const w = ev.gas ? 'GAS' : ev.w === 'melee' ? 'MELEE' : ev.w === 'frag' ? 'FRAG' : ev.w === 'knife' ? 'THROWING KNIFE' : ev.w === 'finisher' ? 'FINISHER' : ev.w === 'barrel' ? 'BARREL' : ev.w === 'airstrike' ? 'AIRSTRIKE' : ev.w === 'cluster' ? 'CLUSTER' : ev.w === 'car' ? 'VEHICLE' : WEAPONS[ev.w]?.name ?? 'DOWN';
     div.innerHTML = `<span class="a">${esc(ev.a ?? '')}</span><em>${ev.knock ? 'DOWNED · ' : ''}${w}${ev.head ? ' ◎' : ''}${ev.gulag ? ' · GULAG' : ''}</em><span class="b">${esc(ev.b)}</span>`;
     if (ev.ai === myId || ev.bi === myId || mates.has(ev.ai) || mates.has(ev.bi)) div.className = 'me';
     const feed = $('feed');
@@ -500,13 +501,13 @@ export class HUD {
     root.querySelector('.cashline').textContent = '$' + me.cash.toLocaleString('en-US');
     const grid = root.querySelector('.grid');
     const deadMate = squad.some((m) => m[4] === ST.DEAD);
-    const key = me.cash + '|' + deadMate + '|' + me.streak;
+    const key = me.cash + '|' + deadMate + '|' + (me.streaks?.join(',') ?? me.streak) + '|' + me.satchel + me.sensor + me.token;
     if (grid.dataset.key === key) return;
     grid.dataset.key = key;
     grid.innerHTML = '';
     SHOP.forEach((item, i) => {
       const b = document.createElement('button');
-      const ok = me.cash >= item.price && (item.id !== 'redeploy' || deadMate);
+      const ok = me.cash >= item.price && (item.id !== 'redeploy' || deadMate) && !(item.id==='satchel'&&me.satchel) && !(item.id==='sensor'&&me.sensor) && !(item.id==='token'&&me.token);
       b.className = 'item' + (ok ? '' : ' no');
       b.innerHTML = `<b>${i + 1}. ${item.name}</b><small>${item.desc}</small><em>$${item.price.toLocaleString('en-US')}</em>`;
       b.onclick = () => onBuy(item.id);
@@ -520,7 +521,7 @@ export class HUD {
     LOADOUTS.forEach((l, i) => {
       const b = document.createElement('button');
       b.className = 'item';
-      b.innerHTML = `<b>${i + 1}. ${l.name}</b><small>${l.desc}</small><em>Full armor · max ammo · 3 frags</em>`;
+      b.innerHTML = `<b>${i + 1}. ${l.name}</b><small>${l.desc}</small><em>Full armor · max ammo · equipment · satchel · perk</em>`;
       b.onclick = () => onPick(i);
       grid.append(b);
     });

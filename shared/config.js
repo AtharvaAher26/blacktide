@@ -12,12 +12,13 @@ export const ATTACHMENTS = {
 };
 
 export const ST = { PLANE: 0, FREEFALL: 1, CHUTE: 2, GROUND: 3, DOWNED: 4, DEAD: 5, GULAG_WAIT: 6, GULAG: 7 };
-export const FL = { CROUCH: 1, SPRINT: 2, SLIDE: 4, ADS: 8, FIRING: 16, RELOADING: 32, PLATING: 64, AIR: 128, VEHICLE: 256 };
+export const FL = { CROUCH: 1, SPRINT: 2, SLIDE: 4, ADS: 8, FIRING: 16, RELOADING: 32, PLATING: 64, AIR: 128, VEHICLE: 256, LEANL: 512, LEANR: 1024, TAC: 2048 };
+export const PERKS = { shadowstep:{name:'Shadowstep',desc:'Hidden from UAV/sensor while crouched'}, quickhands:{name:'Quick Hands',desc:'Faster reload, plates, equipment'}, longstride:{name:'Long Stride',desc:'Longer tactical sprint, faster slide'}, fieldmedic:{name:'Field Medic',desc:'Faster revive, extra plate space'} };
 
 export const PLAYER = {
   radius: 0.36, standH: 1.8, crouchH: 1.25, downH: 0.75,
   eyeStand: 1.64, eyeCrouch: 1.08, eyeSlide: 0.82, eyeDown: 0.55,
-  walk: 5.0, sprint: 7.6, crouch: 2.7, ads: 3.1, crawl: 1.1, slide: 11,
+  walk: 5.0, sprint: 7.6, tacSprint: 9.3, crouch: 2.7, ads: 3.1, crawl: 1.1, slide: 11,
   jump: 5.9, gravity: 17,
   maxHealth: 150, maxArmor: 150, plate: 50, maxPlates: 8,
   plateTime: 1.3, reviveTime: 4, selfReviveTime: 6, regenDelay: 5, regenRate: 35,
@@ -62,13 +63,17 @@ export const SHOP = [
   { id: 'gasmask', name: 'Gas Mask', price: 2000, desc: '12s of gas protection' },
   { id: 'loadout', name: 'Loadout Drop', price: 8000, desc: 'Call in a Legendary loadout' },
   { id: 'redeploy', name: 'Redeploy Squadmate', price: 4000, desc: 'Buy back a fallen teammate' },
+  { id: 'satchel', name: 'Armor Satchel', price: 2500, desc: 'Carry 12 plates, refill plates' },
+  { id: 'sensor', name: 'Pulse Sensor', price: 3000, desc: 'Press B: scan hostiles 45m' },
+  { id: 'token', name: 'Redeploy Token', price: 5000, desc: 'Auto-redeploy once after death' },
+  { id: 'equipment', name: 'Equipment Pack', price: 1500, desc: '+2 frag, +2 stun, +2 smoke, +2 knives' },
 ];
 
 export const LOADOUTS = [
-  { name: 'ASSAULT', desc: 'M7 Ranger + Vector-K', w: [['ar', 4], ['smg', 3]] },
-  { name: 'MARKSMAN', desc: 'Longbow .338 + Vector-K', w: [['sniper', 4], ['smg', 3]] },
-  { name: 'BREACHER', desc: 'Breacher-12 + M7 Ranger', w: [['shotgun', 4], ['ar', 3]] },
-  { name: 'HEAVY', desc: 'Bastion 75 + P9 Sidearm', w: [['lmg', 4], ['pistol', 3]] },
+  { name: 'ASSAULT', perk:'longstride', desc: 'M7 Ranger + Vector-K · Long Stride', w: [['ar', 4], ['smg', 3]] },
+  { name: 'MARKSMAN', perk:'shadowstep', desc: 'Longbow .338 + Vector-K · Shadowstep', w: [['sniper', 4], ['smg', 3]] },
+  { name: 'BREACHER', perk:'quickhands', desc: 'Breacher-12 + M7 Ranger · Quick Hands', w: [['shotgun', 4], ['ar', 3]] },
+  { name: 'HEAVY', perk:'fieldmedic', desc: 'Bastion 75 + P9 Sidearm · Field Medic', w: [['lmg', 4], ['pistol', 3]] },
 ];
 
 export const ZONE_START_R = 430;

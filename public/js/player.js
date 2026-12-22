@@ -18,6 +18,7 @@ export class LocalPlayer {
     this.crouch = false;
     this.slideT = 0;
     this.sprint = false;
+    this.tacT = 0; this.tacCd = 0; this.lean = 0;
     this.ads = false;
     this.mantle = null;
     this.landed = false;
@@ -42,7 +43,7 @@ export class LocalPlayer {
   height() { return this.state === ST.DOWNED ? PLAYER.downH : this.crouch || this.slideT > 0 ? PLAYER.crouchH : PLAYER.standH; }
 
   flags() {
-    return (this.crouch ? FL.CROUCH : 0) | (this.sprint ? FL.SPRINT : 0) | (this.slideT > 0 ? FL.SLIDE : 0) | (this.ads ? FL.ADS : 0) | (this.body.onGround ? 0 : FL.AIR);
+    return (this.crouch ? FL.CROUCH : 0) | (this.sprint ? FL.SPRINT : 0) | (this.slideT > 0 ? FL.SLIDE : 0) | (this.ads ? FL.ADS : 0) | (this.body.onGround ? 0 : FL.AIR) | (this.lean < -0.3 ? FL.LEANL : this.lean > 0.3 ? FL.LEANR : 0) | (this.tacT > 0 ? FL.TAC : 0);
   }
 
   tryMantle() {
@@ -156,11 +157,16 @@ export class LocalPlayer {
         if (w.fits(b.x, b.y + 0.02, b.z, PLAYER.standH, b.r)) { this.crouch = false; this.slideT = 0; }
       } else this.crouch = true;
     }
+    this.tacCd = Math.max(0, this.tacCd - dt); this.tacT = Math.max(0, this.tacT - dt);
+    const leanTarget = ctx.control && !downed ? (input.down('KeyE') ? 1 : 0) - (input.down('KeyQ') ? 1 : 0) : 0;
+    this.lean += (leanTarget - this.lean) * Math.min(1, dt * 12);
+    if (ctx.control && this.slideT > 0 && (input.hit('KeyC') || ctx.ads)) { this.slideT = 0; this.crouch = !!ctx.ads; } // slide-cancel into ADS/crouch
     const wantSprint = ctx.control && (input.down('ShiftLeft') || input.down('ShiftRight')) && iz > 0.3 && !this.ads && !downed && !ctx.busy;
+    if (wantSprint && this.sprint && (input.hit('ShiftLeft') || input.hit('ShiftRight')) && this.tacCd <= 0) { this.tacT = ctx.perk === 'longstride' ? 4.5 : 3; this.tacCd = 7; }
     if (wantSprint && this.crouch && this.slideT <= 0 && w.fits(b.x, b.y + 0.02, b.z, PLAYER.standH, b.r)) this.crouch = false;
     this.sprint = wantSprint && !this.crouch;
 
-    let speed = downed ? PLAYER.crawl : this.crouch ? PLAYER.crouch : this.ads ? PLAYER.ads : this.sprint ? PLAYER.sprint : PLAYER.walk;
+    let speed = downed ? PLAYER.crawl : this.crouch ? PLAYER.crouch : this.ads ? PLAYER.ads : this.tacT > 0 && this.sprint ? PLAYER.tacSprint : this.sprint ? PLAYER.sprint : PLAYER.walk; if (ctx.stunned) speed *= 0.45;
     speed *= WEAPONS[ctx.weapon]?.move ?? 1;
     if (ctx.plating) speed *= 0.75;
     if (b.y < -0.35) speed *= 0.6;

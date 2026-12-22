@@ -111,6 +111,7 @@ export function shoppingList(match, a) {
   const add = (id) => { if (cash >= PRICE[id]) { list.push(id); cash -= PRICE[id]; } };
   if (a.squad.members.some((m) => m.state === ST.DEAD && !m.disconnected)) add('redeploy');
   if (a.plates < 3) add('plates');
+  if (!a.satchel && a.cash > 6000) add('satchel');
   if (!a.selfRevive) add('selfrevive');
   if (!a.streak) add(cash >= PRICE.loadout && poorGuns(a) ? 'loadout' : ['uav', 'airstrike', 'cluster'][a.id % 3]);
   return list;

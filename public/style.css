@@ -230,6 +230,10 @@ body.bt-touch #lockhint { display: none !important; }
 .t-ping { right: 14px; top: 118px; width: 48px; height: 48px; font-size: 10px; }
 .t-map { right: 14px; top: 176px; width: 48px; height: 48px; font-size: 10px; }
 .t-pause { right: 14px; top: 234px; width: 48px; height: 48px; font-size: 12px; }
+.t-melee { right: 248px; bottom: 198px; width: 52px; height: 52px; font-size: 9px; }
+.t-knife { right: 248px; bottom: 124px; width: 52px; height: 52px; font-size: 9px; }
+.t-stun { right: 112px; bottom: 272px; width: 48px; height: 48px; font-size: 9px; }
+.t-smoke { right: 180px; bottom: 272px; width: 48px; height: 48px; font-size: 8px; }
 @media (max-height: 480px) {
   #joy { width: 112px; height: 112px; }
   .t-fire { width: 80px; height: 80px; }

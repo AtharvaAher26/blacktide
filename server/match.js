@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   ST, FL, PLAYER, RARITY, WEAPONS, AMMO_TYPES, AMMO_MAX, AMMO_PACK, SHOP, LOADOUTS, ZONE_PHASES, ZONE_START_R,
-  MODES, DIFFICULTY, LOBBY_SIZE, SNAP_RATE, VARIANTS, ATTACHMENTS,
+  MODES, DIFFICULTY, LOBBY_SIZE, SNAP_RATE, VARIANTS, ATTACHMENTS, PERKS,
 } from '../shared/config.js';
 import { generateMap } from '../shared/map.js';
 import { World, hitActor, stepNade } from '../shared/physics.js';
@@ -340,7 +340,7 @@ export class Match {
       h: PLAYER.standH, r: PLAYER.radius, onGround: false, state: ST.PLANE, flags: 0,
       health: PLAYER.maxHealth, armor: 50, plates: 2, cash: 0,
       weapons: [pistol, null], cur: 0, res: { light: 60, rifle: 0, shell: 0, sniper: 0 },
-      nades: 1, streak: null, selfRevive: false, mask: 0, kills: 0, damage: 0,
+      nades: 1, stuns: 1, smokes: 1, knives: 2, streak: null, streaks: [], perk: null, satchel: false, sensor: false, sensorAt: 0, token: false, stunnedUntil: 0, selfRevive: false, mask: 0, kills: 0, damage: 0,
       reloadT: 0, plateT: 0, nextShot: 0, fireUntil: 0, lastDamage: -99, lastHurtBy: null,
       downHp: 0, downedBy: null, reviveP: 0, reviver: null, selfReviving: false,
       gulagUsed: false, gulag: null, gulagAt: 0, history: [], tpSeq: 0, lastMoveT: 0, budget: 8, diedAt: 0,
@@ -444,7 +444,8 @@ export class Match {
     else if (r < 0.57) this.addLoot({ type: 'cash', x, y, z, n: 100 * (2 + Math.floor(this.rand() * 9)) }, silent);
     else if (r < 0.72) this.addLoot({ type: 'plates', x, y, z, n: 1 + Math.floor(this.rand() * 3) }, silent);
     else if (r < 0.9) this.addLoot({ type: 'ammo', x, y, z, at: AMMO_TYPES[Math.floor(this.rand() * 4)] }, silent);
-    else if (r < 0.94) this.addLoot({ type: 'nade', x, y, z }, silent);
+    else if (r < 0.925) this.addLoot({ type: 'nade', x, y, z }, silent);
+    else if (r < 0.94) this.addLoot({ type: 'equip', eq: ['stun','smoke','knife'][Math.floor(this.rand()*3)], x, y, z }, silent);
     else if (r < 0.962) this.addLoot({ type: 'mask', x, y, z }, silent);
     else if (r < 0.978 || !initial) this.addLoot({ type: 'revive', x, y, z }, silent);
     else this.addLoot({ type: 'streak', x, y, z, s: this.rand() < 0.5 ? 'uav' : 'cluster' }, silent);
@@ -477,7 +478,8 @@ export class Match {
     if (r < 0.1) items.push({ type: 'streak', s: ['uav', 'airstrike', 'cluster'][Math.floor(this.rand() * 3)] });
     else if (r < 0.16) items.push({ type: 'revive' });
     else if (r < 0.22) items.push({ type: 'mask' });
-    else if (r < 0.34) items.push({ type: 'nade' });
+    else if (r < 0.30) items.push({ type: 'nade' });
+    else if (r < 0.36) items.push({ type: ['satchel','sensor','token'][Math.floor(this.rand()*3)] });
     this.scatter(cr.x, cr.y, cr.z, items);
   }
 
@@ -487,8 +489,8 @@ export class Match {
     switch (l.type) {
       case 'cash': a.cash += l.n; label = `+$${l.n}`; break;
       case 'plates':
-        if (a.plates >= PLAYER.maxPlates) return false;
-        a.plates = Math.min(PLAYER.maxPlates, a.plates + l.n); label = `+${l.n} Armor Plate${l.n > 1 ? 's' : ''}`; break;
+        const cap = a.satchel || a.perk === 'fieldmedic' ? 12 : PLAYER.maxPlates; if (a.plates >= cap) return false;
+        a.plates = Math.min(cap, a.plates + l.n); label = `+${l.n} Armor Plate${l.n > 1 ? 's' : ''}`; break;
       case 'ammo':
         if (a.res[l.at] >= AMMO_MAX[l.at]) return false;
         a.res[l.at] = Math.min(AMMO_MAX[l.at], a.res[l.at] + AMMO_PACK[l.at]); label = `+${AMMO_PACK[l.at]} ${l.at.toUpperCase()} ammo`; break;
@@ -503,6 +505,14 @@ export class Match {
       case 'nade':
         if (a.nades >= 3) return false;
         a.nades++; label = '+1 Frag'; break;
+      case 'equip':
+        if (l.eq === 'stun') { if (a.stuns >= 3) return false; a.stuns++; label = '+1 Stun'; }
+        else if (l.eq === 'smoke') { if (a.smokes >= 3) return false; a.smokes++; label = '+1 Smoke'; }
+        else { if (a.knives >= 4) return false; a.knives++; label = '+1 Throwing Knife'; }
+        break;
+      case 'satchel': if (a.satchel) return false; a.satchel = true; a.plates = Math.min(12, a.plates + 4); label = 'Armor Satchel'; break;
+      case 'sensor': if (a.sensor) return false; a.sensor = true; label = 'Pulse Sensor [B]'; break;
+      case 'token': if (a.token) return false; a.token = true; label = 'Redeploy Token'; break;
       case 'revive':
         if (a.selfRevive) return false;
         a.selfRevive = true; label = 'Self-Revive Kit'; break;
@@ -510,9 +520,9 @@ export class Match {
         if (a.mask > (manual ? 11 : 0)) return false;
         a.mask = 12; label = 'Gas Mask'; break;
       case 'streak':
-        if (a.streak && !manual) return false;
-        if (a.streak) this.addLoot({ type: 'streak', s: a.streak, x: a.x, y: a.y + 0.05, z: a.z });
-        a.streak = l.s; label = 'Killstreak acquired'; break;
+        a.streaks ??= a.streak ? [a.streak] : [];
+        if (a.streaks.length >= 3) return false;
+        a.streaks.push(l.s); a.streak = a.streaks[0]; label = 'Killstreak acquired [Shift+3 cycle]'; break;
       case 'w': {
         if (!manual) return false;
         let slot = a.weapons.findIndex((w) => !w);
@@ -541,11 +551,12 @@ export class Match {
     if (a.plates > 0 || a.bot) items.push({ type: 'plates', n: Math.max(a.plates, 2) });
     const main = a.weapons[a.cur] ?? a.weapons[0];
     if (main) items.push({ type: 'ammo', at: WEAPONS[main.id].ammo });
-    if (a.streak) items.push({ type: 'streak', s: a.streak });
+    for (const s of a.streaks ?? []) items.push({ type: 'streak', s });
+    if (a.sensor) items.push({ type: 'sensor' }); if (a.satchel) items.push({ type: 'satchel' });
     if (a.selfRevive) items.push({ type: 'revive' });
     a.cash = 0;
     a.plates = 0;
-    a.streak = null;
+    a.streak = null; a.streaks = []; a.sensor = false; a.satchel = false;
     a.selfRevive = false;
     a.weapons = [{ id: 'pistol', rarity: 0, ammo: WEAPONS.pistol.mag }, null];
     a.cur = 0;
@@ -715,6 +726,7 @@ export class Match {
     if (killer && killer !== t) {
       killer.kills++;
       killer.squad.kills++;
+      if (t.squad.id > 0 && t.squad.members.every((m) => m === t || m.state === ST.DEAD)) this.toSquad(killer.squad, { e: 'announce', text: 'SQUAD WIPED', sub: `${killer.name} finished the squad`, voice: 'Enemy squad wiped' });
       t.killedBy = killer;
     }
     if (this.variant === 'tdm' && killer && killer !== t) this.tdmScore[killer.team]++;
@@ -979,6 +991,12 @@ export class Match {
       case 'nade': this.onNade(a, m); break;
       case 'melee': this.melee(a); break;
       case 'ping': this.onPing(a, m); break;
+      case 'equip': this.onEquip(a, m); break;
+      case 'knife': this.onKnife(a, m); break;
+      case 'finisher': this.finisher(a, m); break;
+      case 'sensor': this.onSensor(a); break;
+      case 'order': this.onOrder(a, m); break;
+      case 'streakCycle': if (a.streaks?.length > 1) { a.streaks.push(a.streaks.shift()); a.streak = a.streaks[0]; this.notify(a, `Killstreak: ${a.streak}`, 'good'); } break;
       case 'car': this.onCar(a, m); break;
       case 'spec': a.spectate = this.byId.has(m.id) ? m.id : null; break;
       default: break;
@@ -988,7 +1006,7 @@ export class Match {
   chat(c, m) {
     const text = String(m.text ?? '').replace(/[\u0000-\u001f]/g, '').slice(0, 90).trim();
     if (!text) return;
-    for (const o of this.clients) send(o, { t: 'chat', from: c.name, text });
+    for (const o of this.clients) if (!m.squad || o.actor?.squad === c.actor?.squad) send(o, { t: 'chat', from: (m.squad ? '[SQUAD] ' : '') + c.name, text });
   }
 
   onMove(a, m) {
@@ -1015,7 +1033,7 @@ export class Match {
     a.x = x; a.y = y; a.z = z;
     a.yaw = m.yaw;
     a.pitch = clamp(m.pitch, -1.55, 1.55);
-    a.flags = (m.fl | 0) & (FL.CROUCH | FL.SPRINT | FL.SLIDE | FL.ADS | FL.AIR);
+    a.flags = (m.fl | 0) & (FL.CROUCH | FL.SPRINT | FL.SLIDE | FL.ADS | FL.AIR | FL.LEANL | FL.LEANR | FL.TAC);
     a.h = a.flags & (FL.CROUCH | FL.SLIDE) ? PLAYER.crouchH : PLAYER.standH;
     if (s === ST.FREEFALL && m.chute) a.state = ST.CHUTE;
     if (s === ST.FREEFALL || s === ST.CHUTE) {
@@ -1055,7 +1073,7 @@ export class Match {
     if (!w) return;
     const def = WEAPONS[w.id];
     if (w.ammo >= def.mag || a.res[def.ammo] <= 0) return;
-    a.reloadT = def.reload;
+    a.reloadT = def.reload * (a.perk === 'quickhands' ? 0.72 : 1);
     a.plateT = 0;
   }
 
@@ -1073,7 +1091,7 @@ export class Match {
 
   startPlate(a) {
     if (!(this.canAct(a) || this.riding(a)) || a.plateT > 0 || a.plates <= 0 || a.armor >= PLAYER.maxArmor) return;
-    a.plateT = PLAYER.plateTime;
+    a.plateT = PLAYER.plateTime * (a.perk === 'quickhands' ? 0.7 : 1);
     a.reloadT = 0;
   }
 
@@ -1120,10 +1138,16 @@ export class Match {
     if (!item) return;
     if (a.cash < item.price) return this.notify(a, 'Not enough cash', 'warn');
     switch (item.id) {
-      case 'plates':
-        if (a.plates >= PLAYER.maxPlates) return this.notify(a, 'Plate carrier is full', 'warn');
-        a.plates = Math.min(PLAYER.maxPlates, a.plates + 5);
+      case 'plates': {
+        const cap = a.satchel || a.perk === 'fieldmedic' ? 12 : PLAYER.maxPlates;
+        if (a.plates >= cap) return this.notify(a, 'Plate carrier is full', 'warn');
+        a.plates = Math.min(cap, a.plates + 5);
         break;
+      }
+      case 'satchel': if (a.satchel) return this.notify(a, 'Satchel already owned', 'warn'); a.satchel = true; a.plates = Math.min(12, a.plates + 5); break;
+      case 'sensor': if (a.sensor) return this.notify(a, 'Sensor already owned', 'warn'); a.sensor = true; break;
+      case 'token': if (a.token) return this.notify(a, 'Token already owned', 'warn'); a.token = true; break;
+      case 'equipment': a.nades = Math.min(3, a.nades + 2); a.stuns = Math.min(3, a.stuns + 2); a.smokes = Math.min(3, a.smokes + 2); a.knives = Math.min(4, a.knives + 2); break;
       case 'ammo':
         for (const w of a.weapons) if (w) a.res[WEAPONS[w.id].ammo] = AMMO_MAX[WEAPONS[w.id].ammo];
         a.nades = Math.min(3, a.nades + 2);
@@ -1143,8 +1167,9 @@ export class Match {
         break;
       }
       default:
-        if (a.streak) return this.notify(a, 'Use your current killstreak first (3)', 'warn');
-        a.streak = item.id;
+        a.streaks ??= [];
+        if (a.streaks.length >= 3) return this.notify(a, 'Killstreak wheel full (3)', 'warn');
+        a.streaks.push(item.id); a.streak = a.streaks[0];
         break;
     }
     a.cash -= item.price;
@@ -1163,8 +1188,8 @@ export class Match {
     for (const w of a.weapons) a.res[WEAPONS[w.id].ammo] = AMMO_MAX[WEAPONS[w.id].ammo];
     a.armor = PLAYER.maxArmor;
     a.plates = Math.max(a.plates, 5);
-    a.nades = 3;
-    this.toActor(a, { e: 'note', text: `${lo.name} loadout equipped`, kind: 'good' });
+    a.nades = 3; a.stuns = 2; a.smokes = 2; a.knives = 2; a.perk = lo.perk; a.satchel = true; a.plates = Math.max(a.plates, 8);
+    this.toActor(a, { e: 'note', text: `${lo.name} loadout · ${PERKS[lo.perk].name}: ${PERKS[lo.perk].desc}`, kind: 'good' });
   }
 
   onStreak(a, m) {
@@ -1176,7 +1201,7 @@ export class Match {
       this.uavAcc = 2;
       this.toSquad(a.squad, { e: 'announce', text: 'UAV ONLINE', sub: `${a.name} called in a UAV`, voice: 'U A V online' });
       for (const c of this.clients) if (c.actor && c.actor.squad !== a.squad && Math.hypot(c.actor.x - a.x, c.actor.z - a.z) < 220) c.out.push({ e: 'note', text: 'Enemy UAV overhead', kind: 'warn' });
-      a.streak = null;
+      a.streaks.shift(); a.streak = a.streaks[0] ?? null;
       return;
     }
     if (!finite3(m.p)) return;
@@ -1215,7 +1240,7 @@ export class Match {
       });
       this.emit({ e: 'strike', kind: s, p: [r2(px), r2(drop(px, pz)), r2(pz)], from: [r2(a.x), r2(a.z)], pts, sq: a.squad.id });
     }
-    a.streak = null;
+    a.streaks.shift(); a.streak = a.streaks[0] ?? null;
   }
 
   onNade(a, m) {
@@ -1247,10 +1272,59 @@ export class Match {
     }
   }
 
+
+  onEquip(a, m) {
+    if (!this.canAct(a) || !finite3(m.d)) return;
+    const kind = m.kind;
+    if (kind === 'stun' && a.stuns > 0) a.stuns--; else if (kind === 'smoke' && a.smokes > 0) a.smokes--; else return;
+    const l = Math.hypot(...m.d); if (l < 0.5 || l > 1.5) return;
+    const d = m.d.map((v) => v / l);
+    const o = [a.x + d[0] * 0.3, a.y + eyeHeight(a), a.z + d[2] * 0.3];
+    const v = [d[0] * 18, d[1] * 18 + 4, d[2] * 18];
+    this.projectiles.push({ x:o[0],y:o[1],z:o[2],vx:v[0],vy:v[1],vz:v[2],fuse:kind==='stun'?1.4:1.8,owner:a,kind });
+    this.emit({ e:'nade', id:a.id, o:o.map(r2), v:v.map(r2), fuse:kind==='stun'?1.4:1.8, kind });
+  }
+  onKnife(a, m) {
+    if (!this.canAct(a) || a.knives <= 0 || !finite3(m.d) || this.time < a.nextShot) return;
+    const l = Math.hypot(...m.d); if (l < 0.5 || l > 1.5) return;
+    a.knives--; a.nextShot = this.time + 0.55;
+    const d = m.d.map((v) => v / l), o = [a.x, a.y + eyeHeight(a), a.z];
+    const wall = WORLD.raycast(o[0],o[1],o[2],d[0],d[1],d[2],45);
+    let best = wall ? wall.t : 45, target = null;
+    for (const t of this.actors) { if (t.car || !this.hittable(a,t)) continue; const h = hitActor(o[0],o[1],o[2],d[0],d[1],d[2],t.x,t.y,t.z,t.h,t.state===ST.DOWNED); if (h && h.t < best) { best=h.t; target=t; } }
+    this.emit({ e:'knife', id:a.id, o:o.map(r2), end:[r2(o[0]+d[0]*best),r2(o[1]+d[1]*best),r2(o[2]+d[2]*best)] });
+    if (target) this.damage(target, 180, a, { weapon:'knife' });
+  }
+  finisher(a, m) {
+    const t = this.byId.get(m.id);
+    if (!this.canAct(a) || !t || t.state !== ST.DOWNED || t.squad === a.squad || !this.near(a,t.x,t.y,t.z,2.4)) return;
+    this.toSquad(a.squad, { e:'note', text:`${a.name} finished ${t.name}`, kind:'good' });
+    this.damage(t, 999, a, { weapon:'finisher' });
+  }
+  onSensor(a) {
+    if (!this.canAct(a) || !a.sensor || this.time < a.sensorAt) return;
+    a.sensorAt = this.time + 8;
+    const pts = [];
+    for (const t of this.actors) {
+      if (t.squad === a.squad || (t.state !== ST.GROUND && t.state !== ST.DOWNED)) continue;
+      if (t.perk === 'shadowstep' && (t.flags & FL.CROUCH)) continue;
+      const d = Math.hypot(t.x-a.x,t.z-a.z); if (d < 45) pts.push([Math.round(t.x),Math.round(t.z),Math.round(d)]);
+    }
+    this.toActor(a, { e:'sensor', pts });
+    this.notify(a, pts.length ? `Pulse: ${pts.length} hostile(s) within 45m` : 'Pulse: clear', pts.length ? 'warn' : 'good');
+  }
+  onOrder(a, m) {
+    const leader = a.squad.members.find((x) => !x.bot && x.state !== ST.DEAD) ?? a.squad.members[0];
+    if (a !== leader || !finite3(m.p)) return;
+    const order = ['move','hold','loot','push'].includes(m.order) ? m.order : 'move';
+    this.toSquad(a.squad, { e:'ping', from:a.name, fi:a.id, p:m.p.map(r2), kind:'order', label:`ORDER: ${order.toUpperCase()}` });
+    this.toSquad(a.squad, { e:'note', text:`Squad leader: ${order.toUpperCase()}`, kind:'good' });
+  }
+
   onPing(a, m) {
     if (!finite3(m.p) || this.time - a.pingAt < 0.4) return;
     a.pingAt = this.time;
-    const kind = ['enemy', 'loot', 'loc'].includes(m.kind) ? m.kind : 'loc';
+    const kind = ['enemy', 'loot', 'loc', 'order'].includes(m.kind) ? m.kind : 'loc';
     this.toSquad(a.squad, { e: 'ping', from: a.name, fi: a.id, p: m.p.map(r2), kind, label: String(m.label ?? '').slice(0, 30) });
   }
 
@@ -1416,7 +1490,7 @@ export class Match {
       f.cur = 0;
       f.res = { light: 120, rifle: 120, shell: 28, sniper: 0 };
       f.nades = 1;
-      f.streak = null;
+      f.streak = null; f.streaks = [];
       f.mask = 0;
       f.reloadT = 0;
       f.plateT = 0;
@@ -1542,7 +1616,7 @@ export class Match {
       if (a.plateT <= 0) {
         a.armor = Math.min(PLAYER.maxArmor, a.armor + PLAYER.plate);
         a.plates--;
-        a.plateT = a.plates > 0 && a.armor < PLAYER.maxArmor ? PLAYER.plateTime : 0;
+        a.plateT = a.plates > 0 && a.armor < PLAYER.maxArmor ? PLAYER.plateTime * (a.perk === 'quickhands' ? 0.7 : 1) : 0;
         this.toActor(a, { e: 'plated' });
       }
     }
@@ -1552,7 +1626,7 @@ export class Match {
       const rv = a.reviver;
       if (rv && (rv.state !== ST.GROUND || !this.near(rv, a.x, a.y, a.z, 3))) a.reviver = null;
       if (a.reviver) {
-        a.reviveP += dt / PLAYER.reviveTime;
+        a.reviveP += dt / (PLAYER.reviveTime * (rv.perk === 'fieldmedic' ? 0.55 : 1));
         if (a.reviveP >= 1) this.revive(a);
       } else if (a.selfReviving && a.selfRevive) {
         a.reviveP += dt / PLAYER.selfReviveTime;
@@ -1596,7 +1670,11 @@ export class Match {
       stepNade(WORLD, p, dt);
       if (p.fuse <= 0) {
         this.projectiles.splice(i, 1);
-        this.explode(p.x, p.y + 0.1, p.z, 7.5, 200, p.owner, 'frag');
+        if (p.kind === 'smoke') { this.smokes ??= []; this.smokes.push({ x:p.x,y:p.y,z:p.z,until:this.time+18 }); this.emit({ e:'smoke', p:[r2(p.x),r2(p.y),r2(p.z)] }); }
+        else if (p.kind === 'stun') {
+          this.emit({ e:'stun', p:[r2(p.x),r2(p.y),r2(p.z)] });
+          for (const t of this.actors) if (t.squad !== p.owner?.squad && t.state === ST.GROUND && Math.hypot(t.x-p.x,t.z-p.z) < 11 && WORLD.los(p.x,p.y+0.5,p.z,t.x,t.y+1,t.z)) { t.stunnedUntil = this.time + 3.2; this.toActor(t,{e:'stunned'}); }
+        } else this.explode(p.x, p.y + 0.1, p.z, 7.5, 200, p.owner, 'frag');
       }
     }
     for (let i = this.strikes.length - 1; i >= 0; i--) {
@@ -1617,6 +1695,7 @@ export class Match {
       const pts = [];
       for (const t of this.actors) {
         if (t.squad === s || (t.state !== ST.GROUND && t.state !== ST.DOWNED && t.state !== ST.CHUTE)) continue;
+        if (t.perk === 'shadowstep' && (t.flags & FL.CROUCH)) continue;
         if (s.members.some((m) => m.state !== ST.DEAD && !m.gulag && Math.hypot(m.x - t.x, m.z - t.z) < 220)) pts.push([Math.round(t.x), Math.round(t.z)]);
       }
       this.toSquad(s, { e: 'uav', pts, left: Math.round(s.uavUntil - this.time) });
@@ -1695,12 +1774,13 @@ export class Match {
       const me = {
         st: a.state, hp: Math.ceil(a.health), ar: Math.ceil(a.armor), pl: a.plates, cash: a.cash,
         w: a.weapons.map((w) => (w ? [w.id, w.rarity, w.ammo, w.att ?? []] : null)), cur: a.cur,
-        res: AMMO_TYPES.map((t) => a.res[t]), nades: a.nades, streak: a.streak, sr: a.selfRevive ? 1 : 0, mask: r2(a.mask),
+        res: AMMO_TYPES.map((t) => a.res[t]), nades: a.nades, stuns:a.stuns, smokes:a.smokes, knives:a.knives, streak: a.streak, streaks:a.streaks ?? [], perk:a.perk, satchel:a.satchel?1:0, sensor:a.sensor?1:0, token:a.token?1:0, stunned:Math.max(0,r2((a.stunnedUntil??0)-this.time)), sr: a.selfRevive ? 1 : 0, mask: r2(a.mask),
         kills: a.kills, dmg: Math.round(a.damage), reload: r2(Math.max(0, a.reloadT)), plate: r2(Math.max(0, a.plateT)),
         downHp: Math.ceil(a.downHp), rev: r2(a.reviveP), revBy: a.reviver?.name, seq: a.tpSeq,
         car: a.car ? [a.car.id, a.seat] : null,
       };
-      const squad = a.squad.members.map((m) => [m.id, m.name, Math.ceil(m.health), Math.ceil(m.armor), m.state, Math.ceil(m.downHp), m.cash, r2(m.x), r2(m.z), r2(m.y)]);
+      const leader = a.squad.members.find((x) => !x.bot && x.state !== ST.DEAD) ?? a.squad.members[0];
+      const squad = a.squad.members.map((m) => [m.id, m.name, Math.ceil(m.health), Math.ceil(m.armor), m.state, Math.ceil(m.downHp), m.cash, r2(m.x), r2(m.z), r2(m.y), m.kills, m === leader ? 1 : 0, m.plates]);
       const msg = { t: 's', now: r2(this.time), e, me, squad, z: zone, alive: aliveP, squads: squadsAlive };
       if (planeOn) msg.pl = this.planePos().map(r2);
       if (cars.length) msg.cars = cars;
@@ -1741,6 +1821,7 @@ export class Match {
     this.updateProjectiles(dt);
     if (this.variant !== 'tdm') this.updateZone(dt);
     if (this.variant === 'tdm') for (const a of this.actors) if (a.state === ST.DEAD && a.respawnAt && this.time >= a.respawnAt) { a.respawnAt = 0; a.state = ST.GROUND; a.health = PLAYER.maxHealth; a.armor = 100; a.plates = 4; const bx = a.team ? 55 : -35, bz = 5 + (a.id % 8) * 4 - 14; this.teleport(a, bx, Math.max(0, MAP.height(bx, bz)) + 0.1, bz); }
+    for (const a of this.actors) if (a.token && a.state === ST.DEAD && this.time - a.diedAt > 5 && this.variant !== 'tdm') { a.token = false; a.squad.placement = 0; this.redeploy(a, a.squad.members.find((m)=>m.state===ST.GROUND)?.x ?? this.zone.x, a.squad.members.find((m)=>m.state===ST.GROUND)?.z ?? this.zone.z, 120); this.toActor(a,{e:'redeployed'}); this.toSquad(a.squad,{e:'note',text:`${a.name} used Redeploy Token`,kind:'good'}); }
     this.updateGulags(dt);
     this.updateContracts(dt);
     this.updateUAV(dt);
@@ -1758,6 +1839,6 @@ export class Match {
 function weaponLoot(w) { return { wid: w.id, rarity: w.rarity, ammo: w.ammo, att: w.att ?? [] }; }
 
 function packLoot(l) {
-  const extra = l.type === 'w' ? [l.wid, l.rarity, l.att ?? []] : l.type === 'ammo' ? l.at : l.type === 'streak' ? l.s : l.type === 'att' ? l.att : l.n ?? 0;
+  const extra = l.type === 'w' ? [l.wid, l.rarity, l.att ?? []] : l.type === 'ammo' ? l.at : l.type === 'streak' ? l.s : l.type === 'att' ? l.att : l.type === 'equip' ? l.eq : l.n ?? 0;
   return [l.id, l.type, r2(l.x), r2(l.y), r2(l.z), extra];
 }

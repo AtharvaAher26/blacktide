@@ -116,6 +116,8 @@ function crawl(match, a, dt) {
 }
 
 function canSee(match, a, t) {
+  if (match.time < (a.stunnedUntil ?? 0)) return false;
+  for (const s of match.smokes ?? []) if (match.time < s.until && Math.hypot((a.x+t.x)/2-s.x,(a.z+t.z)/2-s.z) < 7) return false;
   const ey = a.y + eyeHeight(a);
   const see = (h) => clearLine(match, a.x, ey, a.z, t.x, t.y + h, t.z, t.car);
   return t.state === ST.DOWNED ? see(0.35) : see(t.h * 0.62) || see(t.h - 0.15);
@@ -746,6 +748,7 @@ function takeCover(match, a, dt, t) {
 
 function finishMove(match, a, dt, wantsMove, crouch, sprint) {
   const ai = a.ai;
+  if (match.time < (a.stunnedUntil ?? 0)) { a.vx *= 0.45; a.vz *= 0.45; }
   a.flags = (crouch ? FL.CROUCH : 0) | (sprint ? FL.SPRINT : 0) | (ai.target ? FL.ADS : 0);
   a.h = crouch ? PLAYER.crouchH : PLAYER.standH;
   a.vy -= PLAYER.gravity * dt;

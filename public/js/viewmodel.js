@@ -52,7 +52,7 @@ export class ViewModel {
     this.arms = null;
     this.gunGroup = new THREE.Group();
     this.holder.add(this.gunGroup);
-    this.t = { ads: 0, sprint: 0, raise: 0, kick: 0, kickRot: 0, flash: 0, throwT: 0, meleeT: 0, swayX: 0, swayY: 0, bob: 0, plate: 0, land: 0 };
+    this.t = { ads: 0, sprint: 0, raise: 0, kick: 0, kickRot: 0, flash: 0, throwT: 0, meleeT: 0, inspectT: 0, swayX: 0, swayY: 0, bob: 0, plate: 0, land: 0 };
   }
 
   buildArms() {
@@ -143,6 +143,7 @@ export class ViewModel {
 
   throwGrenade() { this.t.throwT = 0.55; }
   melee() { this.t.meleeT = 0.4; }
+  inspect() { this.t.inspectT = 1.6; }
   land(speed) { this.t.land = Math.min(0.08, speed * 0.005); }
 
   // world position of the muzzle, used as the start of our own tracers
@@ -171,6 +172,7 @@ export class ViewModel {
     t.land = approach(t.land, 0, 8, dt);
     t.throwT = Math.max(0, t.throwT - dt);
     t.meleeT = Math.max(0, t.meleeT - dt);
+    t.inspectT = Math.max(0, t.inspectT - dt);
     t.flash -= dt;
     this.flash.visible = t.flash > 0;
     this.flashLight.intensity = t.flash > 0 ? 1.6 : 0;
@@ -227,6 +229,7 @@ export class ViewModel {
         pos.x -= k * 0.1;
         ry += k * 1.0;
       }
+      if (t.inspectT > 0) { const k = Math.sin((1 - t.inspectT / 1.6) * Math.PI); ry += k * 0.85; rx -= k * 0.28; pos.x -= k * 0.05; pos.y += k * 0.03; }
       pos.y -= t.plate * 0.17;
       rx -= t.plate * 0.4;
       this.holder.rotation.set(rx, ry, rz);

@@ -477,7 +477,7 @@ function onSnapshot(m) {
   } else if (me.st === ST.GROUND && local.state === ST.DOWNED) local.state = ST.GROUND;
 
   syncWeapons(me);
-  hud.squadList(m.squad, G.myId);
+  hud.squadList(m.squad, G.myId, local.body);
   if (G.overlay === 'buy') hud.buyMenu(me, m.squad, buy);
 }
 
@@ -574,8 +574,13 @@ function onEvent(e) {
       sound.explosion({ x: e.p[0], z: e.p[2] });
       break;
     case 'nade': entities.addNade(e.o, e.v, e.fuse); break;
+    case 'smoke': effects.smoke(vec(e.p).x, vec(e.p).y + 0.5, vec(e.p).z, [0.75,0.78,0.8], 18); break;
+    case 'stun': effects.explosion(vec(e.p), 3, camera.position); sound.beep(1800); break;
+    case 'stunned': hud.announce('STUNNED', 'Movement slowed'); effects.shake = Math.max(effects.shake, 0.5); break;
+    case 'sensor': G.uav = { pts: e.pts, until: now() + 3 }; for (const [x,z,d] of e.pts) G.pings.push({ p:new V3(x,local.body.y+1.5,z), kind:'enemy', label:`PULSE ${d}m`, until:now()+3, color:'#ff4d3d' }); break;
+    case 'knife': effects.tracer(vec(e.o), vec(e.end)); sound.click(2400,0,0.5); break;
     case 'ping':
-      G.pings.push({ p: vec(e.p), kind: e.kind, label: e.label || e.from, until: now() + 8, color: e.kind === 'enemy' ? '#ff4d3d' : e.kind === 'loot' ? '#f4c13d' : '#ffffff' });
+      G.pings.push({ p: vec(e.p), kind: e.kind, label: e.label || e.from, until: now() + 8, color: e.kind === 'enemy' ? '#ff4d3d' : e.kind === 'loot' ? '#f4c13d' : e.kind === 'order' ? '#5fe0c8' : '#ffffff' });
       if (G.pings.length > 8) G.pings.shift();
       sound.beep(e.kind === 'enemy' ? 620 : 990);
       break;
@@ -665,11 +670,11 @@ function hideDeath() {
   $('death').classList.add('hidden');
 }
 
-function nextSpectate() {
+function nextSpectate(dir = 1) {
   const mates = G.squad.filter((m) => m[0] !== G.myId && m[4] !== ST.DEAD && m[4] !== ST.GULAG_WAIT).map((m) => m[0]);
   const list = mates.length ? mates : [...entities.actors.keys()];
   if (!list.length) return;
-  G.specIdx = (G.specIdx + 1) % list.length;
+  G.specIdx = (G.specIdx + dir + list.length) % list.length;
   send({ t: 'spec', id: list[G.specIdx] });
 }
 
@@ -768,7 +773,8 @@ function lootName(l) {
   if (l.type === 'ammo') return `${l.extra} ammo`;
   if (l.type === 'streak') return STREAKS[l.extra];
   if (l.type === 'att') return ATTACHMENTS[l.extra]?.name ?? 'Attachment';
-  return { plates: 'Armor plates', nade: 'Frag', revive: 'Self-revive', mask: 'Gas mask' }[l.type] ?? 'Loot';
+  if (l.type === 'equip') return { stun:'Stun grenade', smoke:'Smoke grenade', knife:'Throwing knife' }[l.extra] ?? 'Equipment';
+  return { plates: 'Armor plates', nade: 'Frag', revive: 'Self-revive', mask: 'Gas mask', satchel:'Armor Satchel', sensor:'Pulse Sensor', token:'Redeploy Token' }[l.type] ?? 'Loot';
 }
 
 function ping() {
@@ -810,6 +816,7 @@ function findInteraction() {
   for (const [id, name, , , st, , , x, z, y] of G.squad) {
     if (id !== G.myId && st === ST.DOWNED && near(x, y, z, 2.6)) return { type: 'revive', id, hold: true, label: `Hold to revive ${name}` };
   }
+  for (const a of entities.actors.values()) if (a.state === ST.DOWNED && entities.roster.get(a.id)?.squad !== G.squadId && near(a.x,a.y,a.z,2.3)) return { type:'finisher', id:a.id, label:'FINISHER' };
   for (const s of map.buyStations) if (near(s[0], s[1], s[2], 3.6)) return { type: 'buy', label: 'Buy Station' };
   for (const d of entities.drops) if (d.landed && !d.used && near(d.x, d.y, d.z, 3.6)) return { type: 'loadout', id: d.id, label: 'Loadout Drop' };
   for (const c of entities.crates.values()) if (!c.open && near(c.x, c.y, c.z, 2.9)) return { type: 'crate', id: c.id, label: 'Open supply crate' };
@@ -843,6 +850,7 @@ function interact(it) {
     G.holding = { type: it.type, id, start: now() };
     send({ t: 'revive', id, on: true });
   } else if (it.type === 'zipline') { G.zip = { from: [local.body.x, local.body.y, local.body.z], to: it.to, t: 0 }; }
+  else if (it.type === 'finisher') send({ t:'finisher', id:it.id });
   else if (it.type === 'buy') openOverlay('buy');
   else if (it.type === 'car') send({ t: 'car', a: 'enter', id: it.id });
   else if (it.type === 'exit') send({ t: 'car', a: 'exit' });
@@ -874,13 +882,15 @@ function handleKeys() {
   if (input.hit('Enter')) { openOverlay('chat'); return; }
   if (local.state === ST.PLANE && input.hit('Space') && !G.dead) send({ t: 'jump' });
   if (G.dead) {
-    if (input.hit('Space')) nextSpectate();
+    if (input.hit('Space') || input.hit('BracketRight')) nextSpectate();
+    if (input.hit('BracketLeft')) nextSpectate(-1);
     if (input.hit('KeyV')) { G.freeCam = !G.freeCam; G.freePos = camera.position.clone(); }
     return;
   }
   if (input.hit('KeyZ') || input.hit('Mouse1')) ping();
-  const QC = { Digit5: 'Enemy here!', Digit6: 'Loot here', Digit7: 'Need plates', Digit8: 'Push with me!' };
-  for (const [k, text] of Object.entries(QC)) if (input.hit(k)) send({ t: 'chat', text });
+  const QC = { Digit5: 'Enemy here!', Digit6: 'Loot here', Digit7: 'Need plates', Digit8: 'Push with me!', Digit9: 'Need cash for buyback', Digit0: 'Regroup on me' };
+  for (const [k, text] of Object.entries(QC)) if (input.hit(k)) send({ t: 'chat', text, squad: true });
+  if (input.hit('KeyU')) { camera.getWorldDirection(fwd); const p = aimPoint(220, tmp2); send({ t:'order', order: input.down('ShiftLeft') ? 'push' : 'move', p:[r2(p.x),r2(p.y),r2(p.z)] }); }
 
   // interaction, including press-and-hold revives
   const it = (G.interaction = findInteraction());
@@ -895,11 +905,12 @@ function handleKeys() {
 
   if (G.car) {
     // from a seat: plates and the UAV, no shooting
-    if ((input.hit('Digit4') || input.hit('KeyQ')) && me.pl > 0 && me.ar < PLAYER.maxArmor && me.plate === 0) {
+    if ((input.hit('Digit4')) && me.pl > 0 && me.ar < PLAYER.maxArmor && me.plate === 0) {
       send({ t: 'plate' });
       sound.plate();
     }
-    if (input.hit('Digit3') && me.streak) {
+    if (input.hit('Digit3') && (input.down('ShiftLeft') || input.down('ShiftRight')) && me.streaks?.length > 1) send({ t:'streakCycle' });
+    else if (input.hit('Digit3') && me.streak) {
       if (me.streak === 'uav') send({ t: 'streak', p: [0, 0, 0] });
       else hud.note('Get out of the car to call that in', 'warn');
     }
@@ -912,7 +923,7 @@ function handleKeys() {
   if (input.hit('Digit2')) switchTo(1);
   if (input.wheel) switchTo(1 - gun.cur);
   if (!canAct()) return;
-  if ((input.hit('Digit4') || input.hit('KeyQ')) && me.pl > 0 && me.ar < PLAYER.maxArmor && me.plate === 0) {
+  if ((input.hit('Digit4')) && me.pl > 0 && me.ar < PLAYER.maxArmor && me.plate === 0) {
     send({ t: 'plate' });
     gun.reloadUntil = 0;
     sound.stopReload();
@@ -925,6 +936,10 @@ function handleKeys() {
     gun.switchUntil = t + 0.55;
     sound.click(1800, 0, 0.4);
   }
+  for (const [code, kind, count] of [['KeyH','stun',me.stuns],['KeyJ','smoke',me.smokes]]) if (input.hit(code) && count > 0 && t > gun.switchUntil) { camera.getWorldDirection(fwd); send({ t:'equip', kind, d:[r3(fwd.x),r3(fwd.y),r3(fwd.z)] }); vm.throwGrenade(); gun.switchUntil = t + 0.55; }
+  if (input.hit('KeyT') && me.knives > 0 && t > gun.switchUntil) { camera.getWorldDirection(fwd); send({ t:'knife', d:[r3(fwd.x),r3(fwd.y),r3(fwd.z)] }); vm.melee(); gun.switchUntil = t + 0.45; }
+  if (input.hit('KeyB') && me.sensor) send({ t:'sensor' });
+  if (input.hit('KeyI')) vm.inspect();
   if (input.hit('KeyV') && t > gun.meleeUntil) {
     send({ t: 'melee' });
     vm.melee();
@@ -932,7 +947,8 @@ function handleKeys() {
     gun.switchUntil = t + 0.4;
     sound.click(300, 0.08, 0.8);
   }
-  if (input.hit('Digit3') && me.streak) {
+  if (input.hit('Digit3') && (input.down('ShiftLeft') || input.down('ShiftRight')) && me.streaks?.length > 1) send({ t:'streakCycle' });
+    else if (input.hit('Digit3') && me.streak) {
     if (me.streak === 'uav') send({ t: 'streak', p: [0, 0, 0] });
     else G.targeting = G.targeting ? null : me.streak;
     sound.beep(1200);
@@ -981,7 +997,9 @@ function shoot(def, t, dt) {
   let spread = (ads ? def.adsSpread : def.spread) * (gun.att?.includes('grip') ? 0.72 : 1) * (gun.att?.includes('scope') && ads ? 0.75 : 1);
   spread *= 1 + Math.min(1, speed / 7) * (ads ? 0.35 : 0.7);
   if (!b.onGround) spread = spread * 2 + 1.5;
-  if (local.crouch) spread *= 0.75;
+  if (local.crouch) spread *= 0.62; // drop-shot / crouch accuracy
+  if (local.slideT > 0) spread *= 0.8;
+  if (Math.abs(local.lean) > 0.3) spread *= 0.85;
   spread += gun.bloom * (ads ? 0.25 : 1);
   gun.bloom = Math.min(def.spread * 0.9 + 0.6, gun.bloom + def.spread * 0.14 + 0.1);
 
@@ -1042,12 +1060,12 @@ function updateCamera(dt, t) {
   } else if (s === ST.GROUND || s === ST.GULAG || s === ST.DOWNED) {
     const def = WEAPONS[gun.id];
     if (local.ads && def) fov = (2 * Math.atan(Math.tan((BASE_FOV * DEG) / 2) / (def.zoom * (gun.att?.includes('scope') ? 1.9 : 1)))) / DEG;
-    else if (local.sprint || local.slideT > 0) fov += 6;
-    camera.position.set(b.x, local.eyeY(dt), b.z);
+    else if (local.tacT > 0) fov += 9; else if (local.sprint || local.slideT > 0) fov += 6;
+    camera.position.set(b.x + Math.cos(local.yaw) * local.lean * 0.42, local.eyeY(dt), b.z - Math.sin(local.yaw) * local.lean * 0.42);
     camera.rotation.set(
       local.pitch + gun.kick + (Math.random() - 0.5) * shake * 0.07,
       local.yaw + gun.kickYaw + (Math.random() - 0.5) * shake * 0.07,
-      s === ST.DOWNED ? 0.14 : local.slideT > 0 ? 0.045 : 0,
+      s === ST.DOWNED ? 0.14 : local.slideT > 0 ? 0.045 : -local.lean * 0.16,
     );
   } else if (s === ST.PLANE) {
     const info = G.plane, k = Math.max(0, (t + G.offset) / info.dur);
@@ -1282,7 +1300,7 @@ function gameFrame(dt, t) {
       ads: !G.overlay && !G.targeting && input.down('Mouse2') && me.plate === 0,
       weapon: gun.id,
       plating: me.plate > 0,
-      busy: t < gun.noSprintUntil,
+      busy: t < gun.noSprintUntil, perk: me.perk, stunned: me.stunned > 0,
       bounds: g ? [g.cx - 13.5, g.cx + 13.5, g.cz - 9.5, g.cz + 9.5] : null,
     }));
     if (!g) cars.collide(local.body);

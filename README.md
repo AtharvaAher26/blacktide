@@ -19,10 +19,12 @@ For full mouse control, open the game in its own browser tab. Embedded preview f
 
 - Modes: solo, duos, quads. Bot difficulty: recruit, regular, veteran.
 - Drop from the transport plane, freefall, parachute.
-- Six weapon types with rarities, armor plates, frag grenades, melee.
+- Six weapon types with rarities/attachments, armor plates/satchel, frag/stun/smoke, throwing knives, melee, finisher, weapon inspect.
+- Combat movement: tactical sprint, slide-cancel, drop-shot accuracy, Q/E lean peek.
+- Loadout perks (Shadowstep, Quick Hands, Long Stride, Field Medic), pulse sensor, redeploy token, killstreak wheel (hold 3, Shift+3 cycle).
 - Contracts: recon, scavenger, bounty.
-- Buy stations: plates, ammo, UAV, airstrike, cluster strike, self-revive, gas mask, loadout drop, squad redeploy.
-- Downed and revive, Gulag 1v1, closing gas, spectating, end-of-match stats.
+- Buy stations: plates, ammo, UAV, airstrike, cluster strike, self-revive, gas mask, loadout drop, squad redeploy, satchel, sensor, token, equipment pack.
+- Downed and revive, Gulag 1v1, closing gas, squad list (health/armor/cash/kills/distance/leader), leader orders (U), squad quick chat (5-0), squad-wipe banner, spectate member cycle ([ ]), end-of-match stats.
 - 9 named districts on one island; roads route around buildings, and bots loot/clear buildings including upper floors via stairs.
 
 ## Controls
@@ -30,10 +32,13 @@ For full mouse control, open the game in its own browser tab. Embedded preview f
 | Key | Action | Key | Action |
 |---|---|---|---|
 | W A S D | Move | Mouse | Aim / fire / aim down sights |
-| Shift | Sprint | C | Crouch / slide |
+| Shift | Sprint, tap again tactical | C | Crouch / slide / slide-cancel |
 | Space | Jump / mantle / chute | R | Reload |
 | F | Loot / use / hold to revive | 1, 2 | Swap weapon |
-| 3 | Killstreak | 4 or Q | Armor plate |
+| 3 | Killstreak, Shift+3 cycle | 4 | Armor plate |
+| Q / E | Lean peek | H / J / T | Stun / smoke / throwing knife |
+| B | Pulse sensor | I | Inspect weapon |
+| U | Squad leader order | 5-0 | Squad quick chat |
 | G | Frag grenade | V | Melee |
 | Z or middle mouse | Ping | M or Tab | Tactical map |
 | Enter | Chat | Esc | Pause |
@@ -50,6 +55,6 @@ Models and sounds are CC0 assets in `public/assets/` (see `public/assets/CREDITS
 
 ## Limits
 
-- Desktop with keyboard and mouse only. No touch or gamepad support.
+- Mobile touch controls included; desktop keyboard/mouse is best. No gamepad support.
 - Visuals are stylised low-poly, not photorealistic.
-- One server process, no accounts, matchmaking, progression or anti-cheat.
+- One server process, no accounts/global leaderboard; progression is browser-local. Basic server anti-cheat checks included.
