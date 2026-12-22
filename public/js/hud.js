@@ -1,0 +1,544 @@
+// DOM heads-up display, minimap, compass, tactical map and in-game menus.
+import * as THREE from 'three';
+import { ST, PLAYER, WEAPONS, RARITY, STREAKS, SHOP, LOADOUTS, AMMO_TYPES } from '../../shared/config.js';
+import { HALF } from '../../shared/map.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+export class HUD {
+  constructor(map, groundCanvas) {
+    this.map = map;
+    this.cache = {};
+    this.mini = $('minimap').getContext('2d');
+    this.compassCtx = $('compass').getContext('2d');
+    this.mapImage = this.buildMapImage(groundCanvas);
+    this.pool = [];
+    this.used = 0;
+    this.dmg = [];
+    this.nums = [];
+    this.hitT = 0;
+    this.hurtT = 0;
+    this.annT = 0;
+    this.bannerT = 0;
+    this.v = new THREE.Vector3();
+    this.bigCanvas = document.querySelector('#bigmap canvas');
+  }
+
+  buildMapImage(ground) {
+    const S = 1280, K = S / (HALF * 2);
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.drawImage(ground, 0, 0, S, S);
+    // water
+    const step = 4;
+    for (let y = 0; y < S; y += step) {
+      for (let x = 0; x < S; x += step) {
+        const h = this.map.height((x + 2) / K - HALF, (y + 2) / K - HALF);
+        if (h < 0.05) {
+          g.fillStyle = h < -2 ? '#173542' : '#235063';
+          g.fillRect(x, y, step, step);
+        }
+      }
+    }
+    g.fillStyle = 'rgba(8,14,18,0.18)';
+    g.fillRect(0, 0, S, S);
+    const P = (v) => (v + HALF) * K;
+    for (const t of this.map.trees) {
+      g.fillStyle = 'rgba(30,52,28,0.8)';
+      g.beginPath();
+      g.arc(P(t.x), P(t.z), 1.8 * K * t.s, 0, 7);
+      g.fill();
+    }
+    for (const b of this.map.boxes) {
+      if (b.hidden || b.x0 > HALF || b.mat === 'foundation' || b.mat === 'trunk') continue;
+      const w = b.x1 - b.x0, d = b.z1 - b.z0;
+      if (w * d < 0.6 || b.y1 - this.map.height((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2) < 0.7) continue;
+      g.fillStyle = b.mat.startsWith('cont_') ? '#9c6a4a' : b.mat === 'roofmetal' || b.mat === 'roof' || b.mat === 'floor' ? '#8d939a' : '#c9c6bd';
+      g.fillRect(P(b.x0), P(b.z0), w * K, d * K);
+    }
+    for (const d of this.map.decor) {
+      if (d.type !== 'gable') continue;
+      g.fillStyle = d.mat === 'rooftile' ? '#a4584a' : '#8d989f';
+      g.fillRect(P(d.x0), P(d.z0), (d.x1 - d.x0) * K, (d.z1 - d.z0) * K);
+    }
+    return c;
+  }
+
+  set(id, value, prop = 'textContent') {
+    const key = id + prop;
+    if (this.cache[key] === value) return;
+    this.cache[key] = value;
+    $(id)[prop] = value;
+  }
+
+  show(id, on) { $(id).classList.toggle('hidden', !on); }
+
+  reset() {
+    this.cache = {};
+    for (const id of ['feed', 'notes', 'chatlog', 'dmgdir', 'squad', 'contract', 'zonetimer', 'prompt', 'drophud', 'inv']) $(id).innerHTML = '';
+    for (const n of this.nums) n.el.remove();
+    this.nums.length = this.dmg.length = 0;
+    $('announce').style.opacity = 0;
+    $('killbanner').style.opacity = 0;
+    $('gasfx').style.opacity = 0;
+    $('dmgfx').style.opacity = 0;
+    $('scope').style.display = 'none';
+  }
+
+  vitals(me, weapon) {
+    const hp = Math.max(0, me.st === ST.DOWNED ? me.downHp : me.hp);
+    this.set('hpbar', me.st === ST.DOWNED || hp < 55 ? 'low' : '', 'className');
+    const bar = $('hpbar').firstElementChild;
+    const pct = Math.round((hp / (me.st === ST.DOWNED ? 100 : PLAYER.maxHealth)) * 100) + '%';
+    if (this.cache.hp !== pct) bar.style.width = this.cache.hp = pct;
+    $('hpbar').lastElementChild.textContent = hp;
+    document.querySelectorAll('#armorbar b').forEach((b, i) => {
+      b.style.width = Math.max(0, Math.min(1, (me.ar - i * 50) / 50)) * 100 + '%';
+    });
+    this.set('inv', `<span>▰ ${me.pl} PLATES [4]</span>${me.sr ? '<span style="color:#6fe37a">✚ SELF-REVIVE</span>' : ''}${me.mask > 0 ? `<span style="color:#f4c13d">◒ MASK ${Math.ceil(me.mask)}s</span>` : ''}`, 'innerHTML');
+    this.set('cash', '$' + me.cash.toLocaleString('en-US'));
+    this.set('streak', me.streak ? `[3] ${STREAKS[me.streak].toUpperCase()}` : '');
+    const cur = me.w[me.cur];
+    if (cur) {
+      const def = WEAPONS[cur[0]];
+      this.set('wname', def.name.toUpperCase());
+      $('wname').style.color = $('wname').style.borderColor = RARITY[cur[1]].color;
+      const ammo = $('ammo');
+      ammo.firstElementChild.textContent = weapon.ammo;
+      ammo.lastElementChild.textContent = me.res[AMMO_TYPES.indexOf(def.ammo)];
+      this.set('ammo', weapon.ammo <= def.mag * 0.25 ? 'low' : '', 'className');
+    }
+    const other = me.w[1 - me.cur];
+    this.set('walt', other ? `[${2 - me.cur}] ${WEAPONS[other[0]].name}` : '');
+    this.set('nades', '● '.repeat(me.nades) + (me.nades ? ' FRAG [G]' : ''));
+    this.set('kills', String(me.kills));
+  }
+
+  // in a car the weapon panel shows the car instead
+  vehicle(name, kmh, condition) {
+    this.set('wname', `${name} · ${condition}%`);
+    $('wname').style.color = $('wname').style.borderColor = condition < 30 ? '#ff5a48' : '';
+    const ammo = $('ammo');
+    ammo.firstElementChild.textContent = kmh;
+    ammo.lastElementChild.textContent = 'KM/H';
+    this.set('ammo', '', 'className');
+    this.set('walt', '[F] GET OUT');
+    this.set('nades', '');
+  }
+
+  squadList(list, myId) {
+    const html = list.length < 2 ? '' : list.map(([id, name, hp, armor, st, downHp, cash]) => {
+      const cls = st === ST.DEAD ? 'dead' : st === ST.DOWNED ? 'down' : '';
+      const tag = st === ST.DEAD ? '☠ ELIMINATED' : st === ST.DOWNED ? '✚ DOWN' : st >= ST.GULAG_WAIT ? 'GULAG' : '$' + cash;
+      return `<div class="mate ${cls}"><div class="n"><span>${esc(name)}${id === myId ? ' (you)' : ''}</span><span>${tag}</span></div><div class="bar arm"><i style="width:${(armor / 150) * 100}%"></i></div><div class="bar"><i style="width:${st === ST.DOWNED ? downHp : (hp / 150) * 100}%"></i></div></div>`;
+    }).join('');
+    this.set('squad', html, 'innerHTML');
+  }
+
+  zoneText(z, inGas) {
+    const [, , , , , , stage, t] = z;
+    let s = '';
+    if (stage === 0) s = `◯ GAS CLOSES IN ${fmtTime(t)}`;
+    else if (stage === 1) s = `☣ GAS CLOSING ${fmtTime(t)}`;
+    else if (stage === 2) s = '☣ FINAL ZONE';
+    if (inGas) s += ' · YOU ARE IN THE GAS';
+    this.set('zonetimer', s);
+  }
+
+  contract(k, pos) {
+    if (!k) return this.set('contract', '', 'innerHTML');
+    const [type, x, z, prog, time, name] = k;
+    const dist = Math.round(Math.hypot(x - pos.x, z - pos.z));
+    const body = type === 'recon' ? `Secure the point · ${dist}m · ${Math.round(prog * 100)}%` : type === 'scavenger' ? `Open marked crate ${Math.round(prog * 3) + 1}/3 · ${dist}m` : `Hunt ${esc(name)} · ~${dist}m`;
+    this.set('contract', `<b>${type.toUpperCase()} · ${fmtTime(time)}</b>${body}`, 'innerHTML');
+  }
+
+  feed(ev, myId, mates) {
+    const div = document.createElement('div');
+    const w = ev.gas ? 'GAS' : ev.w === 'melee' ? 'MELEE' : ev.w === 'frag' ? 'FRAG' : ev.w === 'airstrike' ? 'AIRSTRIKE' : ev.w === 'cluster' ? 'CLUSTER' : ev.w === 'car' ? 'VEHICLE' : WEAPONS[ev.w]?.name ?? 'DOWN';
+    div.innerHTML = `<span class="a">${esc(ev.a ?? '')}</span><em>${ev.knock ? 'DOWNED · ' : ''}${w}${ev.head ? ' ◎' : ''}${ev.gulag ? ' · GULAG' : ''}</em><span class="b">${esc(ev.b)}</span>`;
+    if (ev.ai === myId || ev.bi === myId || mates.has(ev.ai) || mates.has(ev.bi)) div.className = 'me';
+    const feed = $('feed');
+    feed.prepend(div);
+    while (feed.children.length > 6) feed.lastChild.remove();
+    setTimeout(() => div.remove(), 6000);
+    if (ev.ai === myId && ev.bi !== myId) this.banner(`${ev.knock ? 'DOWNED' : 'ELIMINATED'} <b>${esc(ev.b)}</b>`);
+  }
+
+  banner(html) {
+    $('killbanner').innerHTML = html;
+    $('killbanner').style.opacity = 1;
+    this.bannerT = 2.4;
+  }
+
+  note(text, kind = '') {
+    const d = document.createElement('div');
+    d.textContent = text;
+    d.className = kind;
+    $('notes').append(d);
+    while ($('notes').children.length > 4) $('notes').firstChild.remove();
+    setTimeout(() => d.remove(), 2600);
+  }
+
+  announce(text, sub = '') {
+    const a = $('announce');
+    a.firstElementChild.textContent = text;
+    a.lastElementChild.textContent = sub;
+    a.style.opacity = 1;
+    this.annT = 3.6;
+  }
+
+  chat(from, text) {
+    const d = document.createElement('div');
+    d.innerHTML = `<b>${esc(from)}</b>${esc(text)}`;
+    $('chatlog').append(d);
+    while ($('chatlog').children.length > 5) $('chatlog').firstChild.remove();
+    setTimeout(() => d.remove(), 12000);
+  }
+
+  hitmarker(kind) {
+    const h = $('hitmarker');
+    h.className = kind;
+    h.style.opacity = 1;
+    this.hitT = kind === 'kill' ? 0.4 : 0.16;
+  }
+
+  damageNumber(pos, amount, color) {
+    const el = document.createElement('div');
+    el.className = 'dmgnum';
+    el.textContent = amount;
+    el.style.color = color;
+    $('markers').append(el);
+    this.nums.push({ el, pos: pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.6, 0, (Math.random() - 0.5) * 0.6)), t: 0 });
+  }
+
+  hurt(from) {
+    this.hurtT = 0.7;
+    if (!from) return;
+    const el = document.createElement('div');
+    $('dmgdir').append(el);
+    this.dmg.push({ el, x: from[0], z: from[1], t: 1.2 });
+  }
+
+  crosshair(gap, visible) {
+    const c = $('crosshair');
+    c.style.display = visible ? '' : 'none';
+    c.style.setProperty('--g', gap.toFixed(1) + 'px');
+  }
+
+  prompt(html) { this.set('prompt', html, 'innerHTML'); }
+
+  progress(label, k) {
+    const p = $('progress');
+    if (label === null) { p.style.display = 'none'; return; }
+    p.style.display = 'block';
+    p.firstElementChild.textContent = label;
+    p.querySelector('i').style.width = Math.max(0, Math.min(1, k)) * 100 + '%';
+  }
+
+  // ---------- world markers ----------
+  beginMarkers() { this.used = 0; this.placed = []; }
+
+  marker(camera, pos, text, color, clampToScreen) {
+    this.v.copy(pos).project(camera);
+    const behind = this.v.z > 1;
+    let x = (this.v.x * 0.5 + 0.5) * innerWidth, y = (-this.v.y * 0.5 + 0.5) * innerHeight;
+    if (behind) {
+      if (!clampToScreen) return;
+      x = innerWidth - x;
+      y = innerHeight;
+    }
+    if (clampToScreen) {
+      // stay clear of the panels along the bottom and keep labels from landing on each other
+      x = Math.max(70, Math.min(innerWidth - 70, x));
+      y = Math.max(96, Math.min(innerHeight - 200, y));
+      for (let i = 0; i < this.placed.length; i++) {
+        const [px, py] = this.placed[i];
+        if (Math.abs(x - px) < 110 && Math.abs(y - py) < 24) { y = py - 26; i = -1; }
+      }
+      this.placed.push([x, y]);
+    } else if (x < -50 || x > innerWidth + 50 || y < -50 || y > innerHeight + 50) return;
+    let m = this.pool[this.used];
+    if (!m) {
+      const el = document.createElement('div');
+      el.className = 'mk';
+      el.append(document.createElement('span'), document.createElement('i'));
+      $('markers').append(el);
+      m = this.pool[this.used] = { el, text: '', color: '' };
+    }
+    this.used++;
+    if (m.text !== text) m.el.firstChild.textContent = m.text = text;
+    if (m.color !== color) m.el.style.color = m.el.lastChild.style.background = m.color = color;
+    m.el.style.display = '';
+    m.el.style.left = x + 'px';
+    m.el.style.top = y + 'px';
+  }
+
+  endMarkers() { for (let i = this.used; i < this.pool.length; i++) this.pool[i].el.style.display = 'none'; }
+
+  update(dt, camera, pos, yaw) {
+    if (this.hitT > 0 && (this.hitT -= dt) <= 0) $('hitmarker').style.opacity = 0;
+    if (this.annT > 0 && (this.annT -= dt) <= 0) $('announce').style.opacity = 0;
+    if (this.bannerT > 0 && (this.bannerT -= dt) <= 0) $('killbanner').style.opacity = 0;
+    this.hurtT = Math.max(0, this.hurtT - dt);
+    for (let i = this.dmg.length - 1; i >= 0; i--) {
+      const d = this.dmg[i];
+      d.t -= dt;
+      if (d.t <= 0) { d.el.remove(); this.dmg.splice(i, 1); continue; }
+      const bearing = Math.atan2(-(d.x - pos.x), -(d.z - pos.z));
+      d.el.style.transform = `rotate(${(yaw - bearing) * (180 / Math.PI)}deg)`;
+      d.el.style.opacity = Math.min(1, d.t);
+    }
+    for (let i = this.nums.length - 1; i >= 0; i--) {
+      const n = this.nums[i];
+      n.t += dt;
+      if (n.t > 0.8) { n.el.remove(); this.nums.splice(i, 1); continue; }
+      n.pos.y += dt * 1.1;
+      this.v.copy(n.pos).project(camera);
+      n.el.style.display = this.v.z > 1 ? 'none' : '';
+      n.el.style.left = (this.v.x * 0.5 + 0.5) * innerWidth + 'px';
+      n.el.style.top = (-this.v.y * 0.5 + 0.5) * innerHeight + 'px';
+      n.el.style.opacity = 1 - n.t / 0.8;
+    }
+  }
+
+  damageVignette(hp, gas) {
+    const low = hp < 70 ? (1 - hp / 70) * 0.75 : 0;
+    $('dmgfx').style.opacity = Math.min(1, Math.max(low, this.hurtT * 1.1)).toFixed(2);
+    this.set('gasfx', gas ? '1' : '0', 'title');
+    $('gasfx').style.opacity = gas ? 1 : 0;
+  }
+
+  // ---------- compass & maps ----------
+  compass(yaw, pos, marks) {
+    const g = this.compassCtx, W = 560, H = 46;
+    g.clearRect(0, 0, W, H);
+    const bearing = ((-yaw * 180) / Math.PI + 360) % 360;
+    const names = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
+    const pxPerDeg = W / 120;
+    g.textAlign = 'center';
+    g.shadowColor = '#000';
+    g.shadowBlur = 3;
+    for (let d = Math.ceil((bearing - 60) / 5) * 5; d <= bearing + 60; d += 5) {
+      const x = W / 2 + (d - bearing) * pxPerDeg;
+      const n = ((d % 360) + 360) % 360;
+      g.globalAlpha = 1 - Math.abs(x - W / 2) / (W / 2) * 0.8;
+      g.fillStyle = '#fff';
+      if (names[n]) {
+        g.font = `bold ${n % 90 === 0 ? 17 : 13}px Arial`;
+        g.fillText(names[n], x, 22);
+      } else if (n % 15 === 0) {
+        g.font = '11px Arial';
+        g.fillText(String(n), x, 21);
+      } else g.fillRect(x, 12, 1, 7);
+    }
+    g.globalAlpha = 1;
+    for (const m of marks) {
+      const b = ((Math.atan2(m.x - pos.x, -(m.z - pos.z)) * 180) / Math.PI + 360) % 360;
+      let rel = ((b - bearing + 540) % 360) - 180;
+      rel = Math.max(-58, Math.min(58, rel));
+      const x = W / 2 + rel * pxPerDeg;
+      g.fillStyle = m.color;
+      g.beginPath();
+      g.moveTo(x, 28);
+      g.lineTo(x + 6, 36);
+      g.lineTo(x, 44);
+      g.lineTo(x - 6, 36);
+      g.fill();
+    }
+    g.fillStyle = '#f4c13d';
+    g.fillRect(W / 2 - 1, 0, 2, 9);
+    g.shadowBlur = 0;
+  }
+
+  drawOverlays(g, P, scale, state) {
+    const circle = (x, z, r, style, width, dash) => {
+      g.beginPath();
+      g.arc(P(x), P(z), r * scale, 0, 7);
+      g.strokeStyle = style;
+      g.lineWidth = width;
+      g.setLineDash(dash ?? []);
+      g.stroke();
+      g.setLineDash([]);
+    };
+    const z = state.zone;
+    if (z && z[6] >= 0) {
+      // tint everything outside the current circle
+      g.save();
+      g.beginPath();
+      g.rect(P(-HALF * 3), P(-HALF * 3), HALF * 6 * scale, HALF * 6 * scale);
+      g.arc(P(z[0]), P(z[1]), Math.max(0, z[2]) * scale, 0, 7, true);
+      g.fillStyle = 'rgba(70,140,45,0.38)';
+      g.fill('evenodd');
+      g.restore();
+      circle(z[0], z[1], z[2], '#9be36a', 2.5);
+      if (z[6] !== 2) circle(z[3], z[4], z[5], '#ffffff', 2, [7, 5]);
+    }
+    const dot = (x, zz, color, r = 4) => {
+      g.beginPath();
+      g.arc(P(x), P(zz), r, 0, 7);
+      g.fillStyle = color;
+      g.fill();
+      g.lineWidth = 1.5;
+      g.strokeStyle = '#000';
+      g.stroke();
+    };
+    const icon = (x, zz, char, color) => {
+      dot(x, zz, '#0b0f12', 7);
+      g.fillStyle = color;
+      g.font = 'bold 11px Arial';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(char, P(x), P(zz) + 0.5);
+    };
+    for (const c of state.cars ?? []) {
+      g.save();
+      g.translate(P(c.x), P(c.z));
+      g.rotate(-c.yaw);
+      g.fillStyle = c.used ? '#5fe0c8' : '#d3dbe1';
+      g.strokeStyle = '#000';
+      g.lineWidth = 1.5;
+      g.strokeRect(-3, -5, 6, 10);
+      g.fillRect(-3, -5, 6, 10);
+      g.restore();
+    }
+    for (const b of state.buys) icon(b[0], b[2], '$', '#6fe37a');
+    for (const k of state.contracts) icon(k.x, k.z, k.type[0].toUpperCase(), '#f4c13d');
+    for (const d of state.drops) icon(d.x, d.z, '▣', '#ff5a48');
+    for (const u of state.uav) dot(u[0], u[1], '#ff3b30', 4);
+    for (const p of state.pings) dot(p.x, p.z, p.color, 5);
+    if (state.objective) {
+      circle(state.objective.x, state.objective.z, state.objective.r, '#f4c13d', 2.5);
+      dot(state.objective.x, state.objective.z, '#f4c13d', 4);
+    }
+    for (const m of state.mates) dot(m.x, m.z, '#5fe0c8', 5);
+  }
+
+  arrow(g, x, y, ang, color = '#fff') {
+    g.save();
+    g.translate(x, y);
+    g.rotate(ang);
+    g.beginPath();
+    g.moveTo(0, -9);
+    g.lineTo(6.5, 8);
+    g.lineTo(0, 4);
+    g.lineTo(-6.5, 8);
+    g.closePath();
+    g.fillStyle = color;
+    g.strokeStyle = '#000';
+    g.lineWidth = 2;
+    g.stroke();
+    g.fill();
+    g.restore();
+  }
+
+  minimap(state) {
+    const g = this.mini, S = 240, scale = 1.35;
+    const { pos, yaw } = state;
+    g.save();
+    g.clearRect(0, 0, S, S);
+    g.fillStyle = '#122630';
+    g.fillRect(0, 0, S, S);
+    g.translate(S / 2, S / 2);
+    g.rotate(yaw);
+    g.translate(-pos.x * scale, -pos.z * scale);
+    g.drawImage(this.mapImage, -HALF * scale, -HALF * scale, HALF * 2 * scale, HALF * 2 * scale);
+    this.drawOverlays(g, (v) => v * scale, scale, state);
+    g.restore();
+    this.arrow(g, S / 2, S / 2, 0);
+    // direction hint to the safe zone when outside it
+    const z = state.zone;
+    if (z && z[6] >= 0 && Math.hypot(pos.x - z[3], pos.z - z[4]) > z[5]) {
+      const a = Math.atan2(z[3] - pos.x, -(z[4] - pos.z)) + yaw;
+      this.arrow(g, S / 2 + Math.sin(a) * 100, S / 2 - Math.cos(a) * 100, a, '#9be36a');
+    }
+  }
+
+  bigMap(state) {
+    const c = this.bigCanvas;
+    const size = Math.round(Math.min(innerWidth * 0.9, innerHeight * 0.86));
+    if (c.width !== size) c.width = c.height = size;
+    const g = c.getContext('2d');
+    const scale = size / (HALF * 2);
+    const P = (v) => (v + HALF) * scale;
+    g.drawImage(this.mapImage, 0, 0, size, size);
+    this.drawOverlays(g, P, scale, state);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = `bold ${Math.max(11, size * 0.018)}px Arial`;
+    g.shadowColor = '#000';
+    g.shadowBlur = 5;
+    g.fillStyle = '#fff';
+    for (const p of this.map.pois) g.fillText(p.name, P(p.x), P(p.z) - p.r * scale * 0.55);
+    if (state.plane) {
+      g.strokeStyle = '#f4c13d';
+      g.lineWidth = 2;
+      g.setLineDash([8, 6]);
+      g.beginPath();
+      g.moveTo(P(state.planeFrom[0]), P(state.planeFrom[2]));
+      g.lineTo(P(state.planeTo[0]), P(state.planeTo[2]));
+      g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = '#f4c13d';
+      g.fillText('✈', P(state.plane[0]), P(state.plane[2]));
+    }
+    g.shadowBlur = 0;
+    this.arrow(g, P(state.pos.x), P(state.pos.z), -state.yaw, '#ffdf6b');
+  }
+
+  bigMapPoint(e) {
+    const r = this.bigCanvas.getBoundingClientRect();
+    return [((e.clientX - r.left) / r.width) * HALF * 2 - HALF, ((e.clientY - r.top) / r.height) * HALF * 2 - HALF];
+  }
+
+  // ---------- menus ----------
+  buyMenu(me, squad, onBuy) {
+    const root = $('buymenu');
+    root.querySelector('.cashline').textContent = '$' + me.cash.toLocaleString('en-US');
+    const grid = root.querySelector('.grid');
+    const deadMate = squad.some((m) => m[4] === ST.DEAD);
+    const key = me.cash + '|' + deadMate + '|' + me.streak;
+    if (grid.dataset.key === key) return;
+    grid.dataset.key = key;
+    grid.innerHTML = '';
+    SHOP.forEach((item, i) => {
+      const b = document.createElement('button');
+      const ok = me.cash >= item.price && (item.id !== 'redeploy' || deadMate);
+      b.className = 'item' + (ok ? '' : ' no');
+      b.innerHTML = `<b>${i + 1}. ${item.name}</b><small>${item.desc}</small><em>$${item.price.toLocaleString('en-US')}</em>`;
+      b.onclick = () => onBuy(item.id);
+      grid.append(b);
+    });
+  }
+
+  loadoutMenu(onPick) {
+    const grid = document.querySelector('#loadoutmenu .grid');
+    grid.innerHTML = '';
+    LOADOUTS.forEach((l, i) => {
+      const b = document.createElement('button');
+      b.className = 'item';
+      b.innerHTML = `<b>${i + 1}. ${l.name}</b><small>${l.desc}</small><em>Full armor · max ammo · 3 frags</em>`;
+      b.onclick = () => onPick(i);
+      grid.append(b);
+    });
+  }
+
+  lobby(msg) {
+    $('lobbyinfo').textContent = `ROOM “${msg.room.toUpperCase()}” · ${msg.mode.toUpperCase()} · ${msg.diff.toUpperCase()} BOTS · ${msg.size} OPERATORS`;
+    $('lobbycount').textContent = msg.countdown === null ? 'WAITING' : `DEPLOYING IN ${msg.countdown}`;
+    $('lobbyplayers').innerHTML = msg.players.map((n) => `<span>${esc(n)}</span>`).join('') + `<span style="opacity:.5">+ ${Math.max(0, msg.size - msg.players.length)} bots</span>`;
+  }
+
+  endScreen(msg) {
+    const root = $('endscreen');
+    root.querySelector('.kicker').textContent = msg.win ? 'LAST SQUAD STANDING' : 'MATCH OVER';
+    const h = root.querySelector('h1');
+    h.textContent = msg.win ? 'VICTORY' : `#${msg.placement}`;
+    h.className = msg.win ? 'win' : '';
+    root.querySelector('h3').textContent = msg.win ? 'Kestrel Island is yours' : `Winner: ${msg.winners.join(', ') || 'the gas'}`;
+    root.querySelector('.statgrid').innerHTML = `<div><b>${msg.kills}</b>KILLS</div><div><b>${msg.damage}</b>DAMAGE</div><div><b>${fmtTime(msg.time)}</b>MATCH TIME</div>`;
+  }
+}

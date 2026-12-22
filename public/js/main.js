@@ -1,0 +1,1370 @@
+// BLACKTIDE client: boot, menus, networking and the game loop.
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ST, PLAYER, WEAPONS, AMMO_TYPES, RARITY, STREAKS } from '../../shared/config.js';
+import { generateMap } from '../../shared/map.js';
+import { World } from '../../shared/physics.js';
+import { buildWorld, createEnvironment } from './scene.js';
+import { Soldier, loadRig } from './models.js';
+import { loadCars } from './vehicles.js';
+import { Cars, CAR_NAMES } from './cars.js';
+import { ticket } from './ticket.js';
+import { CAR, seatPos } from '../../shared/vehicle.js';
+import { Effects } from './effects.js';
+import { Sound, surfaceAt } from './audio.js';
+import { Input } from './input.js';
+import { LocalPlayer } from './player.js';
+import { HUD } from './hud.js';
+import { Entities } from './entities.js';
+import { ViewModel } from './viewmodel.js';
+
+const $ = (id) => document.getElementById(id);
+const V3 = THREE.Vector3;
+const DEG = Math.PI / 180;
+const BASE_FOV = 72;
+const INTERP = 0.1;
+const now = () => performance.now() / 1000;
+const r2 = (v) => Math.round(v * 100) / 100;
+const r3 = (v) => Math.round(v * 1000) / 1000;
+
+// ---------- settings ----------
+const store = {
+  get() { try { return JSON.parse(localStorage.getItem('blacktide') || '{}'); } catch { return {}; } },
+  set(v) { try { localStorage.setItem('blacktide', JSON.stringify(v)); } catch { /* storage can be blocked */ } },
+};
+const params = new URLSearchParams(location.search);
+const settings = { name: '', mode: 'solo', diff: 'regular', room: '', quality: 'auto', sens: 1, vol: 0.7, voice: true, ...store.get() };
+for (const k of ['room', 'mode', 'diff', 'quality', 'name']) if (params.has(k)) settings[k] = params.get(k);
+if (!settings.name) settings.name = 'Operator' + Math.floor(100 + Math.random() * 900);
+const save = () => store.set(settings);
+
+// ---------- state ----------
+const G = { screen: 'loading', overlay: null, me: null, squad: [], pings: [], dead: false, offset: 0, mvAcc: 0, pendingFall: 0, mapAcc: 0, car: null };
+const gun = { key: '', id: null, rarity: 0, cur: 0, ammo: 0, nextShot: 0, reloadUntil: 0, reloadStart: 0, switchUntil: 0, lastShot: -9, bloom: 0, lockCurUntil: 0, noSprintUntil: 0, meleeUntil: 0, kick: 0, kickYaw: 0 };
+
+let renderer, scene, camera, composer, vmPass, map, world, env, built, effects, sound, input, local, hud, entities, cars, vm, selfSoldier;
+let ws = null;
+let level = 2;
+const fwd = new V3(), tmp = new V3(), tmp2 = new V3();
+
+// ---------- boot ----------
+async function boot() {
+  await new Promise((r) => setTimeout(r, 80));
+  await Promise.all([loadRig(), loadCars()]);
+  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.domElement.tabIndex = 0;
+  $('game').append(renderer.domElement);
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.08, 1900);
+  camera.rotation.order = 'YXZ';
+
+  map = generateMap();
+  world = new World(map);
+  env = createEnvironment(scene, renderer);
+  built = buildWorld(scene, map);
+  effects = new Effects(scene);
+  cars = new Cars(scene, map, world, effects);
+  sound = new Sound();
+  sound.setVolume(Number(settings.vol));
+  sound.voice = !!settings.voice;
+  input = new Input(renderer.domElement);
+  local = new LocalPlayer(world);
+  hud = new HUD(map, built.groundCanvas);
+  entities = new Entities(scene, map, world, effects, sound);
+  vm = new ViewModel(scene.environment);
+
+  const low = matchMedia('(pointer: coarse)').matches || (navigator.hardwareConcurrency || 8) <= 4;
+  applyQuality(settings.quality === 'auto' ? (low ? 1 : 2) : { high: 2, medium: 1, low: 0 }[settings.quality] ?? 2);
+  addEventListener('resize', resize);
+  bindMenus();
+  if (matchMedia('(pointer: coarse)').matches) $('menuerr').textContent = 'BLACKTIDE needs a keyboard and mouse.';
+  setScreen('menu');
+  $('loading').classList.add('hidden');
+  window.__bt = { G, gun, local, entities, cars, effects, input, camera, settings, send, renderer, sound };
+  requestAnimationFrame(frame);
+}
+
+function applyQuality(q) {
+  level = q;
+  renderer.setPixelRatio(q === 2 ? Math.min(devicePixelRatio, 1.6) : q === 1 ? Math.min(devicePixelRatio, 1) : 0.7);
+  env.setShadows(q === 2 ? 2048 : q === 1 ? 1024 : 0);
+  built.grass.setRadius(q === 2 ? 46 : q === 1 ? 30 : 0);
+  if (q === 2 && !composer) {
+    const target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
+    composer = new EffectComposer(renderer, target);
+    composer.addPass(new RenderPass(scene, camera));
+    vmPass = new RenderPass(vm.scene, vm.camera);
+    vmPass.clear = false;
+    vmPass.clearDepth = true;
+    composer.addPass(vmPass);
+    composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.32, 0.45, 0.92));
+    composer.addPass(new OutputPass());
+  }
+  resize();
+}
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  vm.setAspect(camera.aspect);
+  if (composer) {
+    composer.setPixelRatio(renderer.getPixelRatio());
+    composer.setSize(innerWidth, innerHeight);
+  }
+}
+
+// ---------- networking ----------
+function connect() {
+  return new Promise((resolve, reject) => {
+    if (ws && ws.readyState === 1) return resolve();
+    const s = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    ws = s;
+    s.onopen = () => resolve();
+    s.onerror = () => reject(new Error('Cannot reach the game server.'));
+    s.onclose = (e) => {
+      if (ws !== s || G.screen === 'menu') return;
+      // mid-match we try to get back in; unless it was us, from another tab, who took over
+      if (e.code !== 4001 && ticket.get() && (G.screen === 'game' || G.lost)) { reconnect(); return; }
+      leaveToMenu(false);
+      $('menuerr').textContent = e.code === 4001 ? 'You rejoined this match somewhere else.' : 'Connection to the server was lost.';
+    };
+    s.onmessage = (e) => {
+      let m;
+      try { m = JSON.parse(e.data); } catch { return; }
+      onMessage(m);
+    };
+  });
+}
+function send(m) { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); }
+
+function setLost(lost) {
+  G.lost = lost;
+  hud.show('lost', lost);
+  if (lost) {
+    closeOverlay(true);
+    input.active = false;
+    input.unlock();
+    sound.motor(0, 0, 0);
+    sound.motor(1, 0, 0);
+  }
+}
+
+// keep knocking for a minute
+async function reconnect() {
+  if (!G.lost) setLost(true);
+  if (G.retrying) return;
+  G.retrying = true;
+  for (let i = 0; i < 30 && G.lost; i++) {
+    await new Promise((done) => setTimeout(done, i ? 2000 : 600));
+    if (!G.lost) break;
+    try { await connect(); } catch { continue; }
+    send({ t: 'resume', token: ticket.get() }); // answered with 'start' or 'resumeFailed'
+    G.retrying = false;
+    return;
+  }
+  G.retrying = false;
+  if (!G.lost) return;
+  leaveToMenu(false);
+  $('menuerr').textContent = 'Could not reconnect. Try REJOIN when your connection is back.';
+}
+
+async function rejoin() {
+  sound.unlock();
+  $('menuerr').textContent = '';
+  try { await connect(); } catch (err) { $('menuerr').textContent = err.message; return; }
+  send({ t: 'resume', token: ticket.get() });
+}
+
+function onMessage(m) {
+  switch (m.t) {
+    case 'error': leaveToMenu(false); $('menuerr').textContent = m.msg; break;
+    case 'latency': G.ping = Math.round(performance.now() - m.at); break;
+    case 'chat': hud.chat(m.from, m.text); break;
+    case 'lobby': onLobby(m); break;
+    case 'busy': onBusy(m); break;
+    case 'start': startGame(m); break;
+    case 'resumeFailed':
+      ticket.clear();
+      leaveToMenu(false);
+      $('menuerr').textContent = 'That match is over.';
+      break;
+    case 's': if (G.screen === 'game') onSnapshot(m); break;
+    case 'ev': if (G.screen === 'game') for (const e of m.l) onEvent(e); break;
+    case 'end': if (G.screen === 'game') onEnd(m); break;
+    default: break;
+  }
+}
+
+// ---------- screens ----------
+function setScreen(name) {
+  G.screen = name;
+  if (name === 'menu') hud.show('rejoin', !!ticket.get());
+  hud.show('menu', name === 'menu');
+  hud.show('lobby', name === 'lobby');
+  hud.show('hud', name === 'game');
+  hud.show('endscreen', name === 'end');
+  if (name === 'game') input.active = true;
+  else {
+    closeOverlay(true);
+    hideDeath();
+    input.active = false;
+    input.unlock();
+    sound.loops(0, 0, 0);
+    sound.motor(0, 0, 0);
+    sound.motor(1, 0, 0);
+  }
+}
+
+function leaveToMenu(notify = true) {
+  if (notify) {
+    send({ t: 'leave' });
+    ticket.clear(); // leaving on purpose: there is nothing to come back to
+  }
+  setLost(false);
+  G.me = null;
+  G.car = null;
+  entities.reset();
+  cars.reset();
+  effects.clear();
+  if (selfSoldier) selfSoldier.root.visible = false;
+  setScreen('menu');
+}
+
+async function deploy(fresh = false) {
+  sound.unlock();
+  $('menuerr').textContent = '';
+  settings.name = $('name').value.trim() || settings.name;
+  settings.room = $('room').value.trim().toLowerCase();
+  save();
+  try { await connect(); } catch (err) { $('menuerr').textContent = err.message; return; }
+  send({ t: 'join', name: settings.name, room: settings.room, mode: settings.mode, diff: settings.diff, fresh });
+}
+
+function onLobby(m) {
+  G.lobby = m;
+  G.busy = false;
+  if (G.screen !== 'lobby') {
+    G.car = null;
+    entities.reset();
+    cars.reset();
+    effects.clear();
+    setScreen('lobby');
+    $('invite').classList.add('hidden');
+    $('copylink').textContent = 'COPY INVITE LINK';
+  }
+  $('startnow').textContent = 'START NOW';
+  hud.lobby(m);
+}
+
+function onBusy(m) {
+  G.busy = true;
+  setScreen('lobby');
+  $('lobbyinfo').textContent = `ROOM “${m.room.toUpperCase()}” · MATCH IN PROGRESS`;
+  $('lobbycount').textContent = 'YOU JOIN THE NEXT ONE';
+  $('lobbyplayers').innerHTML = '';
+  $('startnow').textContent = 'START A NEW MATCH';
+}
+
+function bindMenus() {
+  const seg = (id, key, after) => {
+    const el = $(id);
+    const paint = () => el.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === settings[key]));
+    el.addEventListener('click', (e) => {
+      const v = e.target.dataset?.v;
+      if (!v) return;
+      settings[key] = v;
+      save();
+      paint();
+      after?.(v);
+    });
+    paint();
+  };
+  seg('mode', 'mode');
+  seg('diff', 'diff');
+  seg('quality', 'quality', (v) => applyQuality({ high: 2, medium: 1, low: 0 }[v] ?? 2));
+  $('name').value = settings.name;
+  $('room').value = settings.room;
+  $('name').addEventListener('change', () => { settings.name = $('name').value.trim() || settings.name; save(); });
+  for (const id of ['name', 'room']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') deploy(); });
+  $('deploy').onclick = () => deploy();
+  $('rejoin').onclick = () => rejoin();
+  $('giveup').onclick = () => leaveToMenu();
+  $('startnow').onclick = () => (G.busy ? deploy(true) : send({ t: 'start' }));
+  $('leavelobby').onclick = () => leaveToMenu();
+  $('copylink').onclick = () => {
+    const url = new URL(location.href);
+    url.search = '';
+    const l = G.lobby;
+    if (l) for (const [k, v] of [['room', l.room], ['mode', l.mode], ['diff', l.diff]]) url.searchParams.set(k, v);
+    const field = $('invite');
+    field.value = url.toString();
+    field.classList.remove('hidden');
+    field.select();
+    navigator.clipboard?.writeText(field.value).then(() => { $('copylink').textContent = 'LINK COPIED'; }, () => {});
+  };
+  $('again').onclick = () => deploy();
+  $('tomenu').onclick = () => leaveToMenu();
+
+  $('sens').value = settings.sens;
+  $('vol').value = settings.vol;
+  $('voice').checked = settings.voice;
+  $('sens').oninput = (e) => { settings.sens = Number(e.target.value); save(); };
+  $('vol').oninput = (e) => { settings.vol = Number(e.target.value); sound.setVolume(settings.vol); save(); };
+  $('voice').onchange = (e) => { settings.voice = e.target.checked; sound.voice = settings.voice; save(); };
+  $('resume').onclick = () => closeOverlay();
+  $('quit1').onclick = () => leaveToMenu();
+  $('quit2').onclick = () => leaveToMenu();
+  $('specnext').onclick = () => nextSpectate();
+
+  input.onUnlock = () => {
+    if (input.expectUnlock) { input.expectUnlock = false; return; }
+    if (G.screen === 'game' && !G.overlay && !G.dead && !G.lost) openOverlay('pause');
+  };
+  const chat = $('chatinput');
+  chat.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const text = chat.value.trim();
+      if (text) send({ t: 'chat', text });
+      closeOverlay();
+    } else if (e.key === 'Escape') closeOverlay();
+    e.stopPropagation();
+  });
+  hud.bigCanvas.addEventListener('click', (e) => {
+    const [x, z] = hud.bigMapPoint(e);
+    send({ t: 'ping', p: [r2(x), r2(Math.max(0, map.height(x, z)) + 1), r2(z)], kind: 'loc', label: '' });
+  });
+}
+
+// ---------- overlays ----------
+function openOverlay(name) {
+  closeOverlay(true);
+  G.overlay = name;
+  G.overlayAt = now();
+  G.targeting = null;
+  if (name !== 'chat') input.unlock();
+  if (name === 'buy') {
+    $('buymenu').querySelector('.grid').dataset.key = '';
+    hud.buyMenu(G.me, G.squad, buy);
+    hud.show('buymenu', true);
+  } else if (name === 'loadout') {
+    hud.loadoutMenu(pickLoadout);
+    hud.show('loadoutmenu', true);
+  } else if (name === 'map') hud.show('bigmap', true);
+  else if (name === 'pause') hud.show('pause', true);
+  else if (name === 'chat') {
+    input.keys.clear();
+    const c = $('chatinput');
+    c.value = '';
+    c.classList.remove('hidden');
+    c.focus();
+  }
+}
+
+function closeOverlay(silent) {
+  const open = G.overlay;
+  if (!open) return;
+  G.overlay = null;
+  for (const id of ['buymenu', 'loadoutmenu', 'bigmap', 'pause']) hud.show(id, false);
+  if (open === 'chat') {
+    $('chatinput').classList.add('hidden');
+    $('chatinput').blur();
+  }
+  renderer.domElement.focus();
+  if (!silent && G.screen === 'game' && !G.dead) input.lock();
+}
+
+const buy = (item) => send({ t: 'buy', item });
+function pickLoadout(idx) {
+  send({ t: 'loadout', drop: G.loadoutDrop, idx });
+  const d = entities.drops.find((x) => x.id === G.loadoutDrop);
+  if (d) d.used = true;
+  gun.lockCurUntil = 0;
+  closeOverlay();
+}
+
+// ---------- match ----------
+function startGame(m) {
+  G.busy = false;
+  G.myId = m.id;
+  G.squadId = m.squad;
+  G.plane = m.plane;
+  G.offset = m.time - now();
+  Object.assign(G, { car: null, camIdle: 0, carYaw: 0, carHit: 0, me: null, squad: [], zone: null, contract: null, gul: null, view: null, uav: null, pings: [], dead: false, targeting: null, holding: null, interaction: null, deathPos: null, pendingFall: 0, placement: 0, specIdx: -1, lockHintT: 0 });
+  Object.assign(gun, { key: '', id: null, ammo: 0, reloadUntil: 0, lastShot: -9, nextShot: 0, lockCurUntil: 0, kick: 0, kickYaw: 0 });
+  entities.reset(m);
+  effects.clear();
+  cars.reset(m.cars);
+  hud.reset();
+  for (const [id, x, y, z, eta, used] of m.drops ?? []) {
+    entities.addDrop(id, [x, y, z], eta);
+    if (used) entities.drops[entities.drops.length - 1].used = true;
+  }
+  ticket.save(m.resume);
+  G.token = m.resume;
+  setLost(false);
+  const palette = entities.roster.get(m.id)?.palette ?? 0;
+  if (selfSoldier) { scene.remove(selfSoldier.root); selfSoldier.dispose(); }
+  selfSoldier = new Soldier(palette);
+  selfSoldier.root.visible = false;
+  scene.add(selfSoldier.root);
+  vm.palette = palette;
+  vm.weapon = null;
+  local.reset(...m.plane.from, ST.PLANE);
+  local.seq = 0;
+  local.yaw = Math.atan2(-(m.plane.to[0] - m.plane.from[0]), -(m.plane.to[2] - m.plane.from[2]));
+  local.pitch = -0.32;
+  setScreen('game');
+  if (m.resumed) hud.announce('RECONNECTED', 'You are back in the fight');
+  else {
+    hud.announce('KESTREL ISLAND', 'Press SPACE to jump · M for the map');
+    sound.say('Welcome to Kestrel Island. Jump when ready.');
+  }
+  input.lock();
+}
+
+function onSnapshot(m) {
+  const sample = m.now - now();
+  if (Math.abs(sample - G.offset) > 0.35) G.offset = sample;
+  else G.offset += (sample - G.offset) * 0.08;
+  // keep the ticket fresh
+  if (performance.now() - (G.stamped ?? 0) > 3000) { G.stamped = performance.now(); ticket.save(G.token); }
+  const me = m.me;
+  G.me = me;
+  G.squad = m.squad;
+  G.zone = m.z;
+  G.contract = m.k ?? null;
+  G.gul = m.g ?? null;
+  G.view = m.view ?? null;
+  hud.set('alive', String(m.alive));
+  hud.set('squadsleft', String(m.squads));
+  entities.push(m.now, m.e);
+  for (const row of m.cars ?? []) cars.apply(row, m.now);
+  // the server says who sits where
+  const seat = me.car;
+  if (seat && (G.car?.id !== seat[0] || G.car.seat !== seat[1])) boardCar(seat[0], seat[1]);
+  else if (!seat && G.car) quitCar();
+
+  // the client owns movement; the server owns life state
+  if (me.st === ST.DEAD || me.st === ST.GULAG_WAIT) {
+    if (local.state !== me.st) {
+      G.deathPos = [local.body.x, local.body.y, local.body.z];
+      local.state = me.st;
+    }
+  } else if (me.st === ST.DOWNED && local.state !== ST.DOWNED) {
+    local.state = ST.DOWNED;
+    local.crouch = false;
+    local.slideT = 0;
+    local.mantle = null;
+    sound.say('You are down.');
+  } else if (me.st === ST.GROUND && local.state === ST.DOWNED) local.state = ST.GROUND;
+
+  syncWeapons(me);
+  hud.squadList(m.squad, G.myId);
+  if (G.overlay === 'buy') hud.buyMenu(me, m.squad, buy);
+}
+
+function syncWeapons(me) {
+  const t = now();
+  const cur = t < gun.lockCurUntil && me.w[gun.cur] ? gun.cur : me.cur;
+  const w = me.w[cur];
+  const key = w ? `${cur}:${w[0]}:${w[1]}` : '';
+  if (key !== gun.key) {
+    gun.key = key;
+    gun.cur = cur;
+    gun.id = w?.[0] ?? null;
+    gun.rarity = w?.[1] ?? 0;
+    gun.ammo = w?.[2] ?? 0;
+    gun.reloadUntil = 0;
+    sound.stopReload();
+    gun.bloom = 0;
+    gun.switchUntil = t + 0.25;
+    vm.setWeapon(gun.id, gun.rarity);
+  } else if (w && me.reload === 0) {
+    if (gun.reloadUntil && t - gun.reloadStart > 0.45) { gun.reloadUntil = 0; gun.ammo = w[2]; }
+    else if (!gun.reloadUntil && t - gun.lastShot > 0.45) gun.ammo = w[2];
+  }
+}
+
+// ---------- events ----------
+const vec = (p) => new V3(p[0], p[1], p[2]);
+
+function onEvent(e) {
+  switch (e.e) {
+    case 'loot+': entities.addLoot(e.l); break;
+    case 'loot-': entities.removeLoot(e.id); break;
+    case 'crate': entities.openCrate(e.id); break;
+    case 'roster': entities.addRoster(e.r); break;
+    case 'note': hud.note(e.text, e.kind); break;
+    case 'pickup':
+      hud.note(e.label, 'good');
+      if (e.type === 'cash') sound.cash();
+      else sound.pickup();
+      break;
+    case 'bought': sound.cash(); hud.note(`${e.label} purchased`, 'good'); gun.lockCurUntil = 0; break;
+    case 'plated': sound.click(1700, 0, 0.5); break;
+    case 'shot': onShot(e); break;
+    case 'hit': onHit(e); break;
+    case 'hurt':
+      hud.hurt(e.from);
+      sound.hurt(e.broke);
+      effects.shake = Math.max(effects.shake, 0.22);
+      break;
+    case 'feed': hud.feed(e, G.myId, new Set(G.squad.map((m) => m[0]))); break;
+    case 'death': entities.die(e.id, e.p); break;
+    case 'tp': onTeleport(e); break;
+    case 'carfix': cars.correct(e.s); break;
+    case 'carhit': hud.hitmarker('armor'); sound.click(3400, 0, 0.5); break;
+    case 'captured':
+      showDeath('CAPTURED', 'Hauled off to the Gulag. Win the 1v1 to redeploy.', false);
+      sound.say('You have been sent to the Gulag.');
+      break;
+    case 'died':
+      showDeath(e.gulag ? 'GULAG LOST' : 'ELIMINATED', e.byName ? `by ${e.byName}` : 'by the gas', true);
+      break;
+    case 'eliminated':
+      G.placement = e.placement;
+      hud.announce('SQUAD ELIMINATED', `You placed #${e.placement}`);
+      if (G.dead) $('death').querySelector('p').textContent = `Your squad placed #${e.placement}`;
+      break;
+    case 'redeployed': hideDeath(); hud.announce('REDEPLOYING', 'Your squad bought you back'); break;
+    case 'gulag':
+      hideDeath();
+      hud.announce('THE GULAG', `1v1 against ${e.vs} · ${e.w}`);
+      sound.say('Welcome to the Gulag. Fight for your freedom.');
+      break;
+    case 'announce':
+      hud.announce(e.text, e.sub);
+      sound.jingle([520, 780], 0.1);
+      sound.say(e.voice);
+      break;
+    case 'uav': G.uav = { pts: e.pts, until: now() + 2.4 }; break;
+    case 'contractGone': entities.removeContract(e.id); break;
+    case 'drop': entities.addDrop(e.id, e.p, e.eta); break;
+    case 'strike':
+      effects.airstrike(e);
+      sound.jet({ x: e.p[0], z: e.p[2] });
+      if (e.sq !== G.squadId && local.state !== ST.DEAD && e.pts.some(([x, , z]) => Math.hypot(x - local.body.x, z - local.body.z) < 18)) {
+        hud.announce(e.kind === 'airstrike' ? 'INCOMING AIRSTRIKE' : 'INCOMING CLUSTER STRIKE', 'Get clear of the red smoke');
+        sound.jingle([880, 620, 880, 620], 0.14);
+        sound.say('Incoming! Move!');
+      }
+      break;
+    case 'boom':
+      effects.explosion(vec(e.p), e.r, camera.position);
+      sound.explosion({ x: e.p[0], z: e.p[2] });
+      break;
+    case 'nade': entities.addNade(e.o, e.v, e.fuse); break;
+    case 'ping':
+      G.pings.push({ p: vec(e.p), kind: e.kind, label: e.label || e.from, until: now() + 8, color: e.kind === 'enemy' ? '#ff4d3d' : e.kind === 'loot' ? '#f4c13d' : '#ffffff' });
+      if (G.pings.length > 8) G.pings.shift();
+      sound.beep(e.kind === 'enemy' ? 620 : 990);
+      break;
+    default: break;
+  }
+}
+
+function onShot(e) {
+  const o = vec(e.o);
+  sound.gun(e.w, { x: o.x, z: o.z });
+  if (!e.ends.length) return;
+  const dir = vec(e.ends[0]).sub(o).normalize();
+  let muzzle = entities.shot(e.id, new V3());
+  if (!muzzle) {
+    muzzle = o.clone().addScaledVector(dir, 0.75);
+    muzzle.y -= 0.17;
+  }
+  if (muzzle.distanceTo(camera.position) < 260) effects.flash(muzzle, e.w === 'sniper' || e.w === 'shotgun' ? 0.85 : 0.55);
+  for (const [x, y, z, hit] of e.ends) {
+    const p = new V3(x, y, z);
+    effects.tracer(muzzle, p);
+    if (p.distanceTo(camera.position) > 130) continue;
+    if (hit === 2) { effects.impact(p, { x: -dir.x, y: -dir.y, z: -dir.z }, 'car'); continue; }
+    if (hit) { effects.blood(p); continue; }
+    const d = p.clone().sub(o);
+    const len = d.length();
+    d.divideScalar(len || 1);
+    const h = world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, len + 0.4);
+    if (h && Math.abs(h.t - len) < 0.4) effects.impact(p, { x: h.nx, y: h.ny, z: h.nz }, h.mat);
+  }
+}
+
+function onHit(e) {
+  hud.hitmarker(e.kill || e.knock ? 'kill' : e.head ? 'head' : e.armor ? 'armor' : '');
+  sound.hit(e.head, e.kill || e.knock, e.broke);
+  const p = entities.position(e.id, new V3());
+  if (!p) return;
+  p.y += 1.75;
+  hud.damageNumber(p, e.dmg, e.head ? '#f4c13d' : e.armor ? '#8fd0ff' : '#ffffff');
+  if (e.broke) { p.y -= 0.6; effects.armorShards(p); }
+}
+
+function onTeleport(e) {
+  const from = local.state;
+  if (G.car) quitCar(); // thrown out, or stepping out
+  local.teleport(e.p, e.yaw, e.st, e.seq);
+  if (e.st === ST.DOWNED && from !== ST.DOWNED) sound.say('You are down.');
+  if (from === ST.PLANE && e.st === ST.FREEFALL) {
+    local.pitch = Math.min(local.pitch, -0.55);
+    hud.annT = 0.05; // drop the "press space to jump" banner
+  }
+  if (e.st === ST.FREEFALL || e.st === ST.GROUND || e.st === ST.GULAG) hideDeath();
+  if (e.st === ST.GULAG) {
+    gun.lockCurUntil = 0;
+    input.lock();
+  }
+}
+
+function onEnd(m) {
+  ticket.clear();
+  setScreen('end');
+  hud.endScreen(m);
+  sound.say(m.win ? 'Victory. Your squad is the last one standing.' : `Match over. You placed number ${m.placement}.`);
+  if (m.win) sound.jingle([523, 659, 784, 1046], 0.16, 'triangle', 0.3);
+}
+
+// ---------- death & spectating ----------
+function showDeath(title, sub, canSpectate) {
+  G.dead = true;
+  G.targeting = null;
+  input.active = false;
+  closeOverlay(true);
+  // only a real death needs the cursor; on the way to the Gulag the mouse stays captured
+  if (canSpectate) input.unlock();
+  const d = $('death');
+  d.querySelector('h2').textContent = title;
+  const mates = G.squad.filter((m) => m[0] !== G.myId && m[4] !== ST.DEAD);
+  d.querySelector('p').textContent = canSpectate && mates.length ? `${sub} · Your squad can buy you back at a Buy Station` : sub;
+  $('specnext').style.display = canSpectate ? '' : 'none';
+  d.classList.remove('hidden');
+}
+
+function hideDeath() {
+  G.dead = false;
+  if (G.screen === 'game') input.active = true;
+  $('death').classList.add('hidden');
+}
+
+function nextSpectate() {
+  const mates = G.squad.filter((m) => m[0] !== G.myId && m[4] !== ST.DEAD && m[4] !== ST.GULAG_WAIT).map((m) => m[0]);
+  const list = mates.length ? mates : [...entities.actors.keys()];
+  if (!list.length) return;
+  G.specIdx = (G.specIdx + 1) % list.length;
+  send({ t: 'spec', id: list[G.specIdx] });
+}
+
+// ---------- vehicles ----------
+function boardCar(id, seat) {
+  if (G.car) quitCar();
+  const c = cars.list[id];
+  G.car = { id, seat };
+  if (seat === 0) cars.take(id);
+  Object.assign(local, { ads: false, sprint: false, crouch: false, slideT: 0, mantle: null });
+  gun.reloadUntil = 0;
+  sound.stopReload();
+  G.targeting = G.holding = null;
+  G.carHit = 0;
+  // swing the view in behind the car
+  G.carYaw = c.yaw;
+  G.camIdle = 9;
+  local.yaw = c.yaw + Math.PI;
+  local.pitch = -0.2;
+  sound.door();
+}
+
+function quitCar() {
+  if (G.car.seat === 0) cars.release(G.car.id);
+  G.car = null;
+  sound.door();
+}
+
+// yours is simulated here as you steer it; the server checks what you report
+function driveCar(dt) {
+  if (G.lost || G.car?.seat !== 0 || local.state !== ST.GROUND) return;
+  const on = !G.overlay;
+  const key = (code) => (on && input.down(code) ? 1 : 0);
+  const impact = cars.drive(G.car.id, { throttle: key('KeyW') - key('KeyS'), steer: key('KeyD') - key('KeyA'), brake: !!key('Space') }, dt);
+  if (impact > 4) {
+    effects.shake = Math.max(effects.shake, Math.min(0.6, impact / 30));
+    sound.crash(impact);
+    G.carHit = Math.max(G.carHit, impact);
+  }
+}
+
+function engineSounds() {
+  // a little gearbox: the note climbs and drops back as you speed up
+  const revs = (speed) => { const v = Math.abs(speed), gear = Math.min(3, Math.floor(v / 6)); return 0.05 + gear * 0.12 + ((v - gear * 6) / 6) * 0.55; };
+  const mine = G.car && cars.list[G.car.id];
+  const on = mine && !mine.dead && mine.seats[0];
+  sound.motor(0, on ? revs(mine.speed) : 0, on ? 1 : 0);
+  const near = cars.running(camera.position, G.car?.id);
+  sound.motor(1, near ? revs(near.car.speed) : 0, near ? (1 - near.dist / 90) ** 2 : 0);
+}
+
+// ---------- actions ----------
+const canAct = () => !G.car && (local.state === ST.GROUND || (local.state === ST.GULAG && (G.gul?.[0] ?? 0) > 3));
+
+function startReload() {
+  const me = G.me, def = WEAPONS[gun.id];
+  if (!def || gun.reloadUntil || !canAct() || gun.ammo >= def.mag || me.res[AMMO_TYPES.indexOf(def.ammo)] <= 0) return;
+  const t = now();
+  gun.reloadStart = t;
+  gun.reloadUntil = t + def.reload + 0.04;
+  send({ t: 'reload' });
+  sound.reload(gun.id, def.reload);
+}
+
+function switchTo(slot) {
+  const me = G.me, w = me.w[slot];
+  if (!w || slot === gun.cur || !canAct()) return;
+  send({ t: 'switch', slot });
+  gun.cur = slot;
+  gun.lockCurUntil = now() + 0.6;
+  gun.key = `${slot}:${w[0]}:${w[1]}`;
+  gun.id = w[0];
+  gun.rarity = w[1];
+  gun.ammo = w[2];
+  gun.reloadUntil = 0;
+  sound.stopReload();
+  gun.switchUntil = now() + 0.35;
+  vm.setWeapon(gun.id, gun.rarity);
+  sound.click(1200, 0, 0.3);
+}
+
+function aimPoint(maxDist, out) {
+  camera.getWorldDirection(fwd);
+  const p = camera.position;
+  const hit = world.raycast(p.x, p.y, p.z, fwd.x, fwd.y, fwd.z, maxDist);
+  out.copy(p).addScaledVector(fwd, hit ? hit.t : Math.min(maxDist, 130));
+  if (!hit) out.y = Math.max(0, map.height(out.x, out.z));
+  out.x = Math.max(-314, Math.min(314, out.x));
+  out.z = Math.max(-314, Math.min(314, out.z));
+  return out;
+}
+
+function lootName(l) {
+  if (l.type === 'w') return `${RARITY[l.extra[1]].name} ${WEAPONS[l.extra[0]].name}`;
+  if (l.type === 'cash') return `$${l.extra}`;
+  if (l.type === 'ammo') return `${l.extra} ammo`;
+  if (l.type === 'streak') return STREAKS[l.extra];
+  return { plates: 'Armor plates', nade: 'Frag', revive: 'Self-revive', mask: 'Gas mask' }[l.type] ?? 'Loot';
+}
+
+function ping() {
+  camera.getWorldDirection(fwd);
+  const o = camera.position;
+  const wall = world.raycast(o.x, o.y, o.z, fwd.x, fwd.y, fwd.z, 350);
+  const enemy = entities.raycast(o, fwd, (wall?.t ?? 350) + 0.5, G.squadId);
+  const ride = cars.raycast(o, fwd, enemy?.t ?? wall?.t ?? 350, G.car?.id);
+  let p, kind = 'loc', label = '';
+  if (ride) {
+    const foe = ride.car.seats.some((id) => id && entities.roster.get(id)?.squad !== G.squadId);
+    p = new V3(ride.car.x, ride.car.y + 2.2, ride.car.z);
+    kind = foe ? 'enemy' : 'loc';
+    label = foe ? 'ENEMY VEHICLE' : 'VEHICLE';
+  } else if (enemy && entities.position(enemy.id, tmp)) {
+    p = tmp.clone().setY(tmp.y + 1.9);
+    kind = 'enemy';
+    label = 'ENEMY';
+  } else {
+    p = aimPoint(350, new V3());
+    for (const l of entities.loot.values()) {
+      if (Math.abs(l.x - p.x) < 1.2 && Math.abs(l.z - p.z) < 1.2 && Math.abs(l.y - p.y) < 1.2) {
+        kind = 'loot';
+        label = lootName(l);
+        p.set(l.x, l.y + 0.4, l.z);
+        break;
+      }
+    }
+  }
+  send({ t: 'ping', p: [r2(p.x), r2(p.y), r2(p.z)], kind, label });
+}
+
+function findInteraction() {
+  const b = local.body;
+  const near = (x, y, z, r) => Math.hypot(b.x - x, b.z - z) <= r && Math.abs(b.y - y) < 2.4;
+  if (local.state === ST.DOWNED) return G.me.sr ? { type: 'self', hold: true, label: 'Hold to use your Self-Revive Kit' } : null;
+  if (local.state !== ST.GROUND) return null;
+  if (G.car) return { type: 'exit', label: 'Get out' };
+  for (const [id, name, , , st, , , x, z, y] of G.squad) {
+    if (id !== G.myId && st === ST.DOWNED && near(x, y, z, 2.6)) return { type: 'revive', id, hold: true, label: `Hold to revive ${name}` };
+  }
+  for (const s of map.buyStations) if (near(s[0], s[1], s[2], 3.6)) return { type: 'buy', label: 'Buy Station' };
+  for (const d of entities.drops) if (d.landed && !d.used && near(d.x, d.y, d.z, 3.6)) return { type: 'loadout', id: d.id, label: 'Loadout Drop' };
+  for (const c of entities.crates.values()) if (!c.open && near(c.x, c.y, c.z, 2.9)) return { type: 'crate', id: c.id, label: 'Open supply crate' };
+  for (const k of entities.contracts.values()) {
+    if (near(k.x, k.y, k.z, 2.9) && !G.contract) return { type: 'contract', id: k.id, label: `Accept ${k.type.toUpperCase()} contract` };
+  }
+  camera.getWorldDirection(fwd);
+  let best = null, score = -1e9;
+  for (const l of entities.loot.values()) {
+    if ((l.type !== 'w' && !(l.type === 'streak' && G.me.streak)) || !near(l.x, l.y, l.z, 3)) continue;
+    tmp.set(l.x, l.y + 0.1, l.z).sub(camera.position);
+    const d = tmp.length();
+    const s = tmp.dot(fwd) / d - d * 0.09;
+    if (s > score) { score = s; best = l; }
+  }
+  if (!best) {
+    const c = cars.enterable(b, (id) => entities.roster.get(id)?.squad === G.squadId);
+    return c && { type: 'car', id: c.id, label: c.seats[0] ? `Get in the ${CAR_NAMES[c.type]}` : `Drive the ${CAR_NAMES[c.type]}` };
+  }
+  const color = best.type === 'w' ? RARITY[best.extra[1]].color : '#f4c13d';
+  return { type: 'loot', id: best.id, label: `${best.type === 'w' ? 'Pick up' : 'Swap for'} <b style="color:${color}">${lootName(best)}</b>` };
+}
+
+function interact(it) {
+  if (it.hold) {
+    const id = it.type === 'self' ? G.myId : it.id;
+    G.holding = { type: it.type, id, start: now() };
+    send({ t: 'revive', id, on: true });
+  } else if (it.type === 'buy') openOverlay('buy');
+  else if (it.type === 'car') send({ t: 'car', a: 'enter', id: it.id });
+  else if (it.type === 'exit') send({ t: 'car', a: 'exit' });
+  else if (it.type === 'loadout') { G.loadoutDrop = it.id; openOverlay('loadout'); }
+  else {
+    send({ t: 'use', kind: it.type, id: it.id });
+    gun.lockCurUntil = 0;
+    sound.click(520, 0, 0.5);
+    sound.click(900, 0.09, 0.4);
+  }
+}
+
+function handleKeys() {
+  const me = G.me, t = now();
+  if (G.overlay) {
+    const close = (input.hit('Escape') && t - G.overlayAt > 0.25) || (G.overlay === 'map' && (input.hit('KeyM') || input.hit('Tab'))) || ((G.overlay === 'buy' || G.overlay === 'loadout') && input.hit('KeyF'));
+    if (close) closeOverlay();
+    else if (G.overlay === 'buy') {
+      const grid = $('buymenu').querySelectorAll('.item');
+      grid.forEach((b, i) => { if (input.hit('Digit' + (i + 1))) b.click(); });
+      if (!map.buyStations.some((s) => Math.hypot(s[0] - local.body.x, s[2] - local.body.z) < 5)) closeOverlay();
+    } else if (G.overlay === 'loadout') {
+      for (let i = 0; i < 4; i++) if (input.hit('Digit' + (i + 1))) { pickLoadout(i); break; }
+    }
+    return;
+  }
+  if (input.hit('Escape') && !input.locked) { openOverlay('pause'); return; }
+  if (input.hit('KeyM') || input.hit('Tab')) { openOverlay('map'); return; }
+  if (input.hit('Enter')) { openOverlay('chat'); return; }
+  if (local.state === ST.PLANE && input.hit('Space') && !G.dead) send({ t: 'jump' });
+  if (G.dead) {
+    if (input.hit('Space')) nextSpectate();
+    return;
+  }
+  if (input.hit('KeyZ') || input.hit('Mouse1')) ping();
+
+  // interaction, including press-and-hold revives
+  const it = (G.interaction = findInteraction());
+  if (G.holding) {
+    const h = G.holding;
+    const still = input.down('KeyF') && it?.hold && (h.type === 'self' ? it.type === 'self' : it.id === h.id);
+    if (!still) {
+      send({ t: 'revive', id: h.id, on: false });
+      G.holding = null;
+    }
+  } else if (it && input.hit('KeyF')) interact(it);
+
+  if (G.car) {
+    // from a seat: plates and the UAV, no shooting
+    if ((input.hit('Digit4') || input.hit('KeyQ')) && me.pl > 0 && me.ar < PLAYER.maxArmor && me.plate === 0) {
+      send({ t: 'plate' });
+      sound.plate();
+    }
+    if (input.hit('Digit3') && me.streak) {
+      if (me.streak === 'uav') send({ t: 'streak', p: [0, 0, 0] });
+      else hud.note('Get out of the car to call that in', 'warn');
+    }
+    return;
+  }
+
+  if (local.state !== ST.GROUND && local.state !== ST.GULAG) return;
+  if (input.hit('KeyR')) startReload();
+  if (input.hit('Digit1')) switchTo(0);
+  if (input.hit('Digit2')) switchTo(1);
+  if (input.wheel) switchTo(1 - gun.cur);
+  if (!canAct()) return;
+  if ((input.hit('Digit4') || input.hit('KeyQ')) && me.pl > 0 && me.ar < PLAYER.maxArmor && me.plate === 0) {
+    send({ t: 'plate' });
+    gun.reloadUntil = 0;
+    sound.stopReload();
+    sound.plate();
+  }
+  if (input.hit('KeyG') && me.nades > 0 && t > gun.switchUntil) {
+    camera.getWorldDirection(fwd);
+    send({ t: 'nade', d: [r3(fwd.x), r3(fwd.y), r3(fwd.z)] });
+    vm.throwGrenade();
+    gun.switchUntil = t + 0.55;
+    sound.click(1800, 0, 0.4);
+  }
+  if (input.hit('KeyV') && t > gun.meleeUntil) {
+    send({ t: 'melee' });
+    vm.melee();
+    gun.meleeUntil = t + 0.7;
+    gun.switchUntil = t + 0.4;
+    sound.click(300, 0.08, 0.8);
+  }
+  if (input.hit('Digit3') && me.streak) {
+    if (me.streak === 'uav') send({ t: 'streak', p: [0, 0, 0] });
+    else G.targeting = G.targeting ? null : me.streak;
+    sound.beep(1200);
+  }
+}
+
+function updateFire(dt) {
+  const me = G.me, t = now();
+  const def = WEAPONS[gun.id];
+  if (!def) return;
+  gun.bloom = Math.max(0, gun.bloom - dt * (def.spread * 1.8 + 1));
+  if (gun.reloadUntil && t >= gun.reloadUntil) {
+    gun.reloadUntil = 0;
+    gun.ammo = Math.min(def.mag, gun.ammo + me.res[AMMO_TYPES.indexOf(def.ammo)]);
+    gun.lastShot = t;
+  }
+  if (G.overlay || G.dead || !canAct()) return;
+  if (G.targeting) {
+    if (input.hit('Mouse0')) {
+      aimPoint(280, tmp2);
+      send({ t: 'streak', p: [r2(tmp2.x), r2(tmp2.y), r2(tmp2.z)] });
+      G.targeting = null;
+      gun.nextShot = t + 0.4;
+    } else if (input.hit('Mouse2')) G.targeting = null;
+    return;
+  }
+  const trigger = def.auto ? input.down('Mouse0') : input.hit('Mouse0');
+  if (!trigger) return;
+  gun.noSprintUntil = t + 0.3;
+  if (gun.reloadUntil || t < gun.switchUntil || t < gun.nextShot) return;
+  if (gun.ammo <= 0) {
+    if (input.hit('Mouse0')) sound.click(900, 0, 0.35);
+    startReload();
+    return;
+  }
+  shoot(def, t, dt);
+}
+
+function shoot(def, t, dt) {
+  gun.ammo--;
+  gun.lastShot = t;
+  gun.nextShot = Math.max(gun.nextShot, t - dt) + 60 / def.rpm;
+  const ads = local.ads;
+  const b = local.body;
+  const speed = Math.hypot(b.vx, b.vz);
+  let spread = ads ? def.adsSpread : def.spread;
+  spread *= 1 + Math.min(1, speed / 7) * (ads ? 0.35 : 0.7);
+  if (!b.onGround) spread = spread * 2 + 1.5;
+  if (local.crouch) spread *= 0.75;
+  spread += gun.bloom * (ads ? 0.25 : 1);
+  gun.bloom = Math.min(def.spread * 0.9 + 0.6, gun.bloom + def.spread * 0.14 + 0.1);
+
+  camera.updateMatrixWorld();
+  const o = camera.position.clone();
+  camera.getWorldDirection(fwd);
+  const right = new V3().setFromMatrixColumn(camera.matrixWorld, 0);
+  const up = new V3().setFromMatrixColumn(camera.matrixWorld, 1);
+  const muzzle = vm.muzzleWorld(camera, new V3());
+  const dirs = [];
+  const maxR = def.scope ? 700 : def.range[1] * 2.2;
+  for (let i = 0; i < def.pellets; i++) {
+    const r = Math.tan(Math.sqrt(Math.random()) * spread * DEG), a = Math.random() * Math.PI * 2;
+    const d = fwd.clone().addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
+    dirs.push([Math.round(d.x * 1e4) / 1e4, Math.round(d.y * 1e4) / 1e4, Math.round(d.z * 1e4) / 1e4]);
+    const wall = world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, maxR);
+    const hit = entities.raycast(o, d, wall?.t ?? maxR, G.squadId);
+    const car = cars.raycast(o, d, hit?.t ?? wall?.t ?? maxR);
+    const end = o.clone().addScaledVector(d, car?.t ?? hit?.t ?? wall?.t ?? maxR);
+    effects.tracer(muzzle, end);
+    if (car) effects.impact(end, { x: -d.x, y: -d.y, z: -d.z }, 'car');
+    else if (hit) effects.blood(end);
+    else if (wall) effects.impact(end, { x: wall.nx, y: wall.ny, z: wall.nz }, wall.mat);
+  }
+  // rt is the moment in match time that was on screen, so the server can rewind targets to it
+  send({ t: 'fire', o: [r2(o.x), r2(o.y), r2(o.z)], d: dirs, rt: r3(G.renderTime ?? t + G.offset - INTERP) });
+
+  const [kickP, kickY] = def.recoil;
+  const k = ads ? 0.75 : 1;
+  gun.kick += kickP * DEG * k * 0.75;
+  gun.kickYaw += (Math.random() - 0.5) * 2 * kickY * DEG * k;
+  local.pitch = Math.min(1.5, local.pitch + kickP * DEG * k * 0.35);
+  vm.fire(kickP);
+  sound.gun(gun.id);
+  effects.light(muzzle, 0xffb860, 10, 0.06);
+  if (gun.ammo <= 0) startReload();
+}
+
+// ---------- frame ----------
+function updateCamera(dt, t) {
+  const b = local.body;
+  const s = local.state;
+  const shake = effects.shake;
+  let fov = BASE_FOV;
+  if (G.car && s === ST.GROUND) {
+    const c = cars.list[G.car.id];
+    const pitch = Math.max(-1.1, Math.min(0.3, local.pitch));
+    fwd.set(-Math.sin(local.yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(local.yaw) * Math.cos(pitch));
+    tmp.set(c.x, c.y + 2.1, c.z);
+    const dist = 7.2 + Math.abs(c.speed) * 0.07;
+    const hit = world.raycast(tmp.x, tmp.y, tmp.z, -fwd.x, -fwd.y, -fwd.z, dist);
+    camera.position.copy(tmp).addScaledVector(fwd, -(hit ? Math.max(1.2, hit.t - 0.3) : dist));
+    camera.position.y = Math.max(camera.position.y, map.height(camera.position.x, camera.position.z) + 0.4, 0.6);
+    camera.lookAt(tmp2.copy(tmp).addScaledVector(fwd, 12));
+    camera.position.x += (Math.random() - 0.5) * shake * 0.25;
+    camera.position.y += (Math.random() - 0.5) * shake * 0.25;
+    fov += Math.min(10, Math.abs(c.speed) * 0.45);
+  } else if (s === ST.GROUND || s === ST.GULAG || s === ST.DOWNED) {
+    const def = WEAPONS[gun.id];
+    if (local.ads && def) fov = (2 * Math.atan(Math.tan((BASE_FOV * DEG) / 2) / def.zoom)) / DEG;
+    else if (local.sprint || local.slideT > 0) fov += 6;
+    camera.position.set(b.x, local.eyeY(dt), b.z);
+    camera.rotation.set(
+      local.pitch + gun.kick + (Math.random() - 0.5) * shake * 0.07,
+      local.yaw + gun.kickYaw + (Math.random() - 0.5) * shake * 0.07,
+      s === ST.DOWNED ? 0.14 : local.slideT > 0 ? 0.045 : 0,
+    );
+  } else if (s === ST.PLANE) {
+    const info = G.plane, k = Math.max(0, (t + G.offset) / info.dur);
+    tmp.set(info.from[0] + (info.to[0] - info.from[0]) * k, info.from[1], info.from[2] + (info.to[2] - info.from[2]) * k);
+    b.x = tmp.x; b.y = tmp.y; b.z = tmp.z;
+    const pitch = Math.max(-1.2, Math.min(0.2, local.pitch));
+    camera.position.set(tmp.x + Math.sin(local.yaw) * Math.cos(pitch) * 46, tmp.y + 6 - Math.sin(pitch) * 46, tmp.z + Math.cos(local.yaw) * Math.cos(pitch) * 46);
+    camera.lookAt(tmp.x, tmp.y + 3, tmp.z);
+  } else if (s === ST.FREEFALL || s === ST.CHUTE) {
+    fov += 8;
+    const pitch = Math.max(-1.25, Math.min(0.35, local.pitch));
+    fwd.set(-Math.sin(local.yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(local.yaw) * Math.cos(pitch));
+    tmp.set(b.x, b.y + (s === ST.CHUTE ? 2.2 : 1.2), b.z);
+    const dist = s === ST.CHUTE ? 9 : 6.5;
+    camera.position.copy(tmp).addScaledVector(fwd, -dist);
+    camera.position.y += 1.4;
+    const ground = map.height(camera.position.x, camera.position.z) + 0.4;
+    camera.position.y = Math.max(camera.position.y, ground, 0.6);
+    camera.lookAt(tmp2.copy(tmp).addScaledVector(fwd, 8));
+    if (s === ST.FREEFALL) {
+      camera.position.x += (Math.random() - 0.5) * 0.05;
+      camera.position.y += (Math.random() - 0.5) * 0.05;
+    }
+  } else {
+    // spectating: follow the target from behind, or circle the spot where we fell
+    const target = G.view && entities.actors.get(G.view);
+    let yaw;
+    if (target) { tmp.set(target.x, target.y + 1.4, target.z); yaw = target.yaw; }
+    else { tmp.set(...(G.deathPos ?? [b.x, b.y, b.z])); tmp.y += 1; yaw = t * 0.25; }
+    fwd.set(Math.sin(yaw), 0.42, Math.cos(yaw)).normalize();
+    const hit = world.raycast(tmp.x, tmp.y, tmp.z, fwd.x, fwd.y, fwd.z, 6);
+    camera.position.copy(tmp).addScaledVector(fwd, hit ? Math.max(0.6, hit.t - 0.3) : 6);
+    camera.lookAt(tmp);
+  }
+  const next = camera.fov + (fov - camera.fov) * Math.min(1, dt * 13);
+  if (Math.abs(next - camera.fov) > 0.01) {
+    camera.fov = next;
+    camera.updateProjectionMatrix();
+  }
+}
+
+function updateHud(dt, t, inGas, firstPerson) {
+  const me = G.me, b = local.body, s = local.state;
+  const def = WEAPONS[gun.id];
+  const scoped = firstPerson && local.ads && def?.scope && !gun.reloadUntil && camera.fov < 30;
+  G.scoped = !!scoped;
+  hud.set('scope', scoped ? 'display:block' : 'display:none', 'style');
+  hud.show('reddot', firstPerson && local.ads && vm.t.ads > 0.85 && !!def && !def.scope && def.cls !== 'SHOTGUN' && !gun.reloadUntil && s !== ST.DOWNED);
+  hud.vitals(me, gun);
+  hud.show('vitals', s !== ST.DEAD && s !== ST.GULAG_WAIT);
+  hud.show('weapon', firstPerson || !!G.car);
+  if (G.car) {
+    const c = cars.list[G.car.id];
+    hud.vehicle(CAR_NAMES[c.type], Math.round(Math.abs(c.speed) * 3.6), Math.ceil((c.hp / CAR.hp) * 100));
+  }
+  hud.zoneText(G.zone, inGas);
+  hud.contract(G.contract, b);
+  if (def) {
+    const spread = (local.ads ? def.adsSpread : def.spread) + gun.bloom * (local.ads ? 0.25 : 1);
+    hud.crosshair(Math.max(3, (Math.tan(spread * DEG) * innerHeight * 0.5) / Math.tan((camera.fov * DEG) / 2)), firstPerson && !scoped && s !== ST.DOWNED && !(local.ads && def.cls !== 'SHOTGUN') && !local.sprint);
+  } else hud.crosshair(8, false);
+
+  // contextual prompt and progress bars
+  const it = G.dead || G.car ? null : G.interaction; // in a car the hint is in the corner
+  hud.prompt(it && !G.holding && !G.overlay ? `<kbd>F</kbd>${it.label}` : G.targeting ? `Click to call in the ${STREAKS[G.targeting]} · <b>3</b> cancels` : '');
+  if (s === ST.DOWNED && me.rev > 0) hud.progress(me.revBy ? `${me.revBy} IS REVIVING YOU` : 'REVIVING', me.rev);
+  else if (G.holding?.type === 'revive') hud.progress('REVIVING', (t - G.holding.start) / PLAYER.reviveTime);
+  else if (gun.reloadUntil && def) hud.progress('RELOADING', (t - gun.reloadStart) / def.reload);
+  else if (me.plate > 0) hud.progress('PLATING', 1 - me.plate / PLAYER.plateTime);
+  else hud.progress(null);
+
+  // drop, parachute and gulag banner
+  let drop = '';
+  const alt = Math.max(0, Math.round(b.y - Math.max(0, map.height(b.x, b.z))));
+  if (s === ST.PLANE) drop = (t + G.offset) / G.plane.dur > 0.08 ? '<big>SPACE</big>TO JUMP' : 'APPROACHING KESTREL ISLAND';
+  else if (s === ST.FREEFALL) drop = `<big>${alt} m</big>${alt < 175 ? 'SPACE OPENS THE CHUTE' : 'LOOK DOWN TO DIVE'}`;
+  else if (s === ST.CHUTE) drop = `<big>${alt} m</big>`;
+  else if (s === ST.DOWNED) drop = `DOWNED · ${me.downHp}`;
+  else if (s === ST.GULAG && G.gul) {
+    const [gt, mine, theirs] = G.gul;
+    if (gt < 3) drop = `<big>${Math.ceil(3 - gt)}</big>GET READY`;
+    else if (gt < 4.2) drop = '<big>FIGHT</big>';
+    else if (gt > 26) drop = `FLAG IS LIVE · YOU ${Math.round((mine / 3) * 100)}% · ENEMY ${Math.round((theirs / 3) * 100)}%`;
+  }
+  hud.set('drophud', drop, 'innerHTML');
+
+  // world markers
+  hud.beginMarkers();
+  const dist = (p) => Math.round(Math.hypot(p.x - b.x, p.z - b.z));
+  const mates = [];
+  for (const [id, name, , , st, , , x, z, y] of G.squad) {
+    if (id === G.myId || st === ST.DEAD || st === ST.GULAG_WAIT) continue;
+    if (G.car && cars.list[G.car.id].seats.includes(id)) continue; // riding with you
+    const a = entities.actors.get(id);
+    tmp.set(a?.x ?? x, (a?.y ?? y) + 2.15, a?.z ?? z);
+    mates.push({ x: tmp.x, z: tmp.z, color: '#5fe0c8' });
+    const down = st === ST.DOWNED;
+    hud.marker(camera, tmp, down ? `✚ ${name} ${dist(tmp)}m` : `${name} ${dist(tmp)}m`, down ? '#ff4d3d' : '#5fe0c8', down || dist(tmp) > 40);
+  }
+  G.pings = G.pings.filter((p) => p.until > t);
+  for (const p of G.pings) hud.marker(camera, p.p, `${p.label} ${dist(p.p)}m`, p.color, true);
+  const k = G.contract;
+  if (k) {
+    tmp.set(k[1], Math.max(0, map.height(k[1], k[2])) + 2.2, k[2]);
+    hud.marker(camera, tmp, `${k[0].toUpperCase()} ${dist(tmp)}m`, '#f4c13d', true);
+  }
+  for (const [x, y, z] of map.buyStations) {
+    tmp.set(x, y + 3.5, z);
+    if (dist(tmp) < 60) hud.marker(camera, tmp, `BUY ${dist(tmp)}m`, '#6fe37a', false);
+  }
+  for (const d of entities.drops) {
+    if (d.used) continue;
+    tmp.set(d.x, d.y + 2.6, d.z);
+    if (dist(tmp) < 300) hud.marker(camera, tmp, `LOADOUT ${dist(tmp)}m`, '#ff5a48', true);
+  }
+  if (s === ST.GULAG && G.gul?.[0] > 26) {
+    const g = nearestGulag(b);
+    hud.marker(camera, tmp.set(g.flag[0], g.flag[1] + 1.5, g.flag[2]), 'CAPTURE', '#f4c13d', true);
+  }
+  if (G.targeting) hud.marker(camera, aimPoint(280, tmp2), 'STRIKE TARGET', '#ff4d3d', false);
+  hud.endMarkers();
+
+  // compass, minimap and tactical map
+  const objective = k ? { x: k[1], z: k[2], r: k[0] === 'recon' ? 7 : 10 } : null;
+  const marks = [...mates, ...G.pings.map((p) => ({ x: p.p.x, z: p.p.z, color: p.color }))];
+  if (objective) marks.push({ ...objective, color: '#f4c13d' });
+  const view = s === ST.DEAD || s === ST.GULAG_WAIT ? camera.position : b;
+  const yaw = s === ST.DEAD || s === ST.GULAG_WAIT ? camera.rotation.y : local.yaw;
+  hud.compass(yaw, view, marks);
+  G.mapAcc += dt;
+  if (G.mapAcc > 0.033) {
+    G.mapAcc = 0;
+    const state = {
+      pos: view, yaw, zone: G.zone, buys: map.buyStations, contracts: [...entities.contracts.values()], drops: entities.drops,
+      uav: G.uav && t < G.uav.until ? G.uav.pts : [], pings: G.pings.map((p) => ({ x: p.p.x, z: p.p.z, color: p.color })), objective, mates,
+      plane: s === ST.PLANE ? [b.x, b.y, b.z] : null, planeFrom: G.plane.from, planeTo: G.plane.to,
+      // parked cars and your squad's; an enemy's car stays off the map
+      cars: cars.list.filter((c) => !c.dead && c.id !== G.car?.id && c.seats.every((id) => !id || entities.roster.get(id)?.squad === G.squadId))
+        .map((c) => ({ x: c.x, z: c.z, yaw: c.yaw, used: c.seats.some((id) => id) })),
+    };
+    hud.minimap(state);
+    if (G.overlay === 'map') hud.bigMap(state);
+  }
+  hud.show('minimapwrap', s !== ST.GULAG);
+  hud.update(dt, camera, b, local.yaw);
+  hud.damageVignette(s === ST.DOWNED ? 30 : s === ST.DEAD || s === ST.GULAG_WAIT ? 150 : me.hp, inGas);
+
+  // pointer lock hint (the blocked-frame explanation steps aside after a while)
+  if (input.lockFailed) G.lockHintT = (G.lockHintT ?? 0) + dt;
+  const hint = !input.locked && !G.overlay && !G.dead && !(input.lockFailed && G.lockHintT > 14);
+  hud.show('lockhint', hint);
+  if (hint) hud.set('lockhint', input.lockFailed ? 'Mouse lock is blocked in this frame: move the mouse or use the arrow keys to look. Open the game in a new tab for full control.' : 'CLICK TO TAKE CONTROL');
+}
+
+const nearestGulag = (p) => map.gulags.reduce((a, g) => (Math.abs(g.cx - p.x) < Math.abs(a.cx - p.x) ? g : a));
+
+const footing = () => surfaceAt(map, local.body.x, local.body.y, local.body.z);
+const moveCtx = {
+  onStep: (loud) => sound.step(null, footing(), loud),
+  onJump: () => sound.step(null, footing(), 1.4),
+  onSlide: () => sound.step(null, footing(), 2.2),
+  onLand: (speed) => { sound.step(null, footing(), Math.min(2.6, speed * 0.16)); vm.land(speed); },
+  onFall: (speed) => { G.pendingFall = r2(speed); effects.shake = Math.max(effects.shake, 0.4); },
+};
+
+function gameFrame(dt, t) {
+  const me = G.me;
+  if (!me) {
+    camera.position.set(G.plane.from[0] * 0.9, 250, G.plane.from[2] * 0.9);
+    camera.lookAt(0, 0, 0);
+    env.update(dt, t, camera, camera.position, false);
+    return;
+  }
+  const lookOk = !G.overlay && !G.dead && (input.locked || input.lockFailed);
+  if (lookOk) {
+    const zoom = Math.tan((BASE_FOV * DEG) / 2) / Math.tan((Math.min(camera.fov, BASE_FOV) * DEG) / 2);
+    local.look(input.dx, input.dy, settings.sens, zoom);
+    if (input.lockFailed && input.edge) local.yaw -= input.edge * dt * 2.2;
+  }
+  if (!G.overlay) {
+    const turn = (input.down('ArrowLeft') ? 1 : 0) - (input.down('ArrowRight') ? 1 : 0);
+    const tilt = (input.down('ArrowUp') ? 1 : 0) - (input.down('ArrowDown') ? 1 : 0);
+    local.yaw += turn * dt * 2.4;
+    local.pitch = Math.max(-1.5, Math.min(1.5, local.pitch + tilt * dt * 1.6));
+  }
+  handleKeys();
+  if (G.screen !== 'game') return;
+
+  const s = local.state;
+  const movable = !G.lost && (s === ST.FREEFALL || s === ST.CHUTE || s === ST.GROUND || s === ST.DOWNED || s === ST.GULAG);
+  const serverTime = t + G.offset;
+  driveCar(dt);
+  // other people's cars trail by the same delay as their soldiers
+  cars.update(dt, serverTime - INTERP);
+  if (G.car) {
+    const c = cars.list[G.car.id], b = local.body;
+    [b.x, b.y, b.z] = seatPos(c, G.car.seat);
+    b.vx = b.vy = b.vz = 0;
+    b.onGround = true;
+    // keep the view where you put it relative to the car, and settle it behind after a moment
+    local.yaw += Math.atan2(Math.sin(c.yaw - G.carYaw), Math.cos(c.yaw - G.carYaw));
+    G.carYaw = c.yaw;
+    G.camIdle = lookOk && (input.dx || input.dy) ? 0 : G.camIdle + dt;
+    if (G.camIdle > 1.2 && Math.abs(c.speed) > 2) {
+      const d = c.yaw + Math.PI - local.yaw, k = Math.min(1, dt * 2.5);
+      local.yaw += Math.atan2(Math.sin(d), Math.cos(d)) * k;
+      local.pitch += (-0.2 - local.pitch) * k;
+    }
+  } else if (movable) {
+    const g = s === ST.GULAG ? nearestGulag(local.body) : null;
+    local.update(dt, input, Object.assign(moveCtx, {
+      control: !G.overlay,
+      ads: !G.overlay && !G.targeting && input.down('Mouse2') && me.plate === 0,
+      weapon: gun.id,
+      plating: me.plate > 0,
+      busy: t < gun.noSprintUntil,
+      bounds: g ? [g.cx - 13.5, g.cx + 13.5, g.cz - 9.5, g.cz + 9.5] : null,
+    }));
+    if (!g) cars.collide(local.body);
+  }
+  if (movable) {
+    G.mvAcc += dt;
+    if (G.mvAcc >= 1 / 30 || local.landed) {
+      G.mvAcc = 0;
+      const b = local.body;
+      const msg = { t: 'mv', seq: local.seq, p: [r2(b.x), r2(b.y), r2(b.z)], yaw: r3(local.yaw), pitch: r3(local.pitch), fl: local.flags() };
+      if (G.car?.seat === 0) {
+        const c = cars.list[G.car.id];
+        msg.car = [r2(c.x), r2(c.y), r2(c.z), r3(c.yaw), r2(c.speed), r2(c.steer)];
+        if (G.carHit) { msg.hit = r2(G.carHit); G.carHit = 0; }
+      }
+      if (local.state === ST.CHUTE) msg.chute = 1;
+      if (local.state === ST.GROUND && (me.st === ST.FREEFALL || me.st === ST.CHUTE)) msg.land = 1;
+      if (G.pendingFall && local.state === ST.GROUND) { msg.fall = G.pendingFall; G.pendingFall = 0; }
+      send(msg);
+    }
+  }
+
+  // recoil settles back
+  const settle = Math.min(1, dt * 9);
+  gun.kick -= gun.kick * settle;
+  gun.kickYaw -= gun.kickYaw * settle;
+  updateCamera(dt, t);
+  camera.updateMatrixWorld();
+  updateFire(dt);
+
+  const st = local.state;
+  const firstPerson = !G.car && (st === ST.GROUND || st === ST.GULAG || st === ST.DOWNED);
+  selfSoldier.root.visible = st === ST.FREEFALL || st === ST.CHUTE;
+  if (selfSoldier.root.visible) {
+    const b = local.body;
+    selfSoldier.root.position.set(b.x, b.y, b.z);
+    selfSoldier.root.rotation.y = local.yaw;
+    selfSoldier.pose(dt, { state: st, pitch: 0, speed: 0 });
+  }
+  entities.setPlane(G.plane, serverTime, dt);
+  G.renderTime = serverTime - INTERP;
+  entities.lodScale = Math.tan((camera.fov * DEG) / 2) / Math.tan((BASE_FOV * DEG) / 2);
+  entities.update(dt, G.renderTime, camera.position, sound.listener);
+
+  const z = G.zone;
+  const inGas = !!z && z[6] >= 0 && st !== ST.GULAG && st !== ST.PLANE && st !== ST.DEAD && st !== ST.GULAG_WAIT && Math.hypot(local.body.x - z[0], local.body.z - z[1]) > z[2];
+  if (z) effects.setZone(z[0], z[1], z[2], z[6] >= 0);
+  env.update(dt, t, camera, firstPerson ? camera.position : tmp2.set(local.body.x, local.body.y, local.body.z), inGas);
+
+  sound.listener.x = camera.position.x;
+  sound.listener.z = camera.position.z;
+  sound.listener.yaw = camera.rotation.y;
+  const planeNear = st === ST.PLANE ? 1 : 0;
+  sound.loops(st === ST.FREEFALL ? 1 : st === ST.CHUTE ? 0.4 : 0, planeNear, inGas ? 1 : 0);
+  engineSounds();
+
+  const b = local.body;
+  vm.update(dt, {
+    ads: local.ads, sprint: local.sprint, speed: Math.hypot(b.vx, b.vz), grounded: b.onGround,
+    reload: gun.reloadUntil ? Math.min(1, (t - gun.reloadStart) / (WEAPONS[gun.id]?.reload ?? 1)) : null,
+    plating: me.plate > 0, dx: lookOk ? input.dx : 0, dy: lookOk ? input.dy : 0, camera,
+  });
+  updateHud(dt, t, inGas, firstPerson);
+}
+
+function menuFrame(dt, t) {
+  if (G.screen !== 'end') {
+    const a = t * 0.028 + 0.6;
+    camera.position.set(Math.cos(a) * 250, 92 + Math.sin(t * 0.07) * 14, Math.sin(a) * 250);
+    camera.lookAt(0, 6, 0);
+    if (camera.fov !== 55) { camera.fov = 55; camera.updateProjectionMatrix(); }
+  } else camera.rotation.y += dt * 0.04;
+  env.update(dt, t, camera, tmp2.set(0, 8, 0), false);
+}
+
+let last = now(), frames = 0, fpsT = 0, slow = 0, uptime = 0, pingT = 0;
+function frame() {
+  requestAnimationFrame(frame);
+  const t = now();
+  const raw = t - last;
+  const dt = Math.min(0.1, Math.max(0.0005, raw));
+  last = t;
+  frames++;
+  fpsT += raw;
+  uptime += raw;
+  if (fpsT >= 1) {
+    const fps = Math.round(frames / fpsT);
+    frames = 0;
+    fpsT = 0;
+    $('fps').textContent = `${fps} FPS${G.ping !== undefined ? ` · ${G.ping} ms` : ''}`;
+    // step quality down when auto mode cannot hold a playable frame rate
+    slow = fps < 34 && !document.hidden ? slow + 1 : 0;
+    if (settings.quality === 'auto' && slow >= 3 && level > 0 && uptime > 6) {
+      slow = 0;
+      applyQuality(level - 1);
+    }
+  }
+  if ((pingT += raw) > 2) { pingT = 0; send({ t: 'latency', at: performance.now() }); }
+
+  if (G.screen === 'game') gameFrame(dt, t);
+  else menuFrame(dt, t);
+  effects.setScale((renderer.domElement.height / 2) / Math.tan((camera.fov * DEG) / 2));
+  effects.update(dt, t, camera.position);
+  built.grass.update(t, camera.position.y - map.height(camera.position.x, camera.position.z) < 40 ? camera.position : tmp2.set(1e5, 0, 1e5));
+
+  const st = local.state;
+  const showGun = G.screen === 'game' && !!G.me && !G.car && (st === ST.GROUND || st === ST.GULAG) && !G.scoped;
+  if (level === 2 && composer) {
+    vmPass.enabled = showGun;
+    composer.render(dt);
+  } else {
+    renderer.render(scene, camera);
+    if (showGun) {
+      renderer.autoClear = false;
+      renderer.clearDepth();
+      renderer.render(vm.scene, vm.camera);
+      renderer.autoClear = true;
+    }
+  }
+  input.endFrame();
+}
+
+boot().catch((err) => {
+  console.error(err);
+  $('loadtext').textContent = 'Could not start the game: ' + err.message + ' (WebGL2 is required).';
+});
