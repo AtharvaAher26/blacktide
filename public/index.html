@@ -67,6 +67,10 @@
       <canvas id="oppreview" width="220" height="270"></canvas>
       <div id="oplabel">Male · Forest Camo · Ember chute</div>
     </div>
+    <div class="card daily-card">
+      <h3>DAILY EVENT</h3>
+      <div id="dailyevent">Loading today’s mutator…</div>
+    </div>
     <div class="card">
       <h3>THE FIGHT</h3>
       <ul>
@@ -75,6 +79,7 @@
         <li><b>Loot</b> supply crates for weapons, plates and cash</li>
         <li><b>Contracts</b> (yellow) pay out big: Recon, Scavenger, Bounty</li>
         <li><b>Buy stations</b> (green $): UAV, airstrikes, loadouts, redeploys</li>
+        <li><b>Talk</b> (Y) to brokers at Buy Stations / Abandoned Camp for intel and supplies</li>
         <li><b>Die once?</b> Win your 1v1 in the Gulag to come back</li>
         <li><b>Outrun the gas.</b> Last squad standing wins</li>
       </ul>
@@ -93,6 +98,7 @@
         <kbd>5–0</kbd><span>Squad quick chat</span><kbd>[ ]</kbd><span>Spectate member</span>
         <kbd>Z / MMB</kbd><span>Ping</span><kbd>M</kbd><span>Tactical map</span>
         <kbd>ENTER</kbd><span>Chat</span><kbd>ESC</kbd><span>Pause</span>
+        <kbd>Y</kbd><span>Talk to NPC</span><kbd></kbd><span></span>
         <kbd>W A S D</kbd><span>Drive a car</span><kbd>SPACE</kbd><span>Handbrake</span>
       </div>
     </div>
@@ -187,6 +193,7 @@
     <button type="button" class="tbtn t-stun" data-code="KeyH" aria-label="Stun">STUN</button>
     <button type="button" class="tbtn t-smoke" data-code="KeyJ" aria-label="Smoke">SMOKE</button>
     <button type="button" class="tbtn t-bag" data-code="KeyB" aria-label="Bag inventory">BAG</button>
+    <button type="button" class="tbtn t-talk" data-code="KeyY" aria-label="Talk to NPC">TALK</button>
     <button type="button" class="tbtn t-sprint" data-code="ShiftLeft" data-mode="toggle" aria-label="Sprint toggle">SPRINT</button>
     <button type="button" class="tbtn t-streak" data-code="Digit3" aria-label="Killstreak">STREAK</button>
     <!-- driving: shown only while seated (body.bt-driving, set by hud.js) -->
@@ -203,6 +210,7 @@
 <div id="bigmap" class="overlay hidden"><button type="button" class="overlay-close map-close" data-close-code="KeyM" aria-label="Close map">✕</button><canvas></canvas><div class="hint">Tap the map to ping · ✕ to close</div></div>
 <div id="buymenu" class="overlay hidden"><div class="panel wide"><button type="button" class="overlay-close" data-close-code="KeyF" aria-label="Close buy station">✕</button><div class="kicker">TACTICAL SUPPLY</div><h2>BUY STATION</h2><div class="cashline"></div><div class="grid"></div><div class="hint">Tap an item to buy · ✕ to close</div></div></div>
 <div id="loadoutmenu" class="overlay hidden"><div class="panel wide"><button type="button" class="overlay-close" data-close-code="KeyF" aria-label="Close loadout">✕</button><div class="kicker">CUSTOM CLASS</div><h2>LOADOUT DROP</h2><div class="grid"></div><div class="hint">Tap a loadout to take it · ✕ to close</div></div></div>
+<div id="npcmenu" class="overlay hidden"><div class="panel wide"><button type="button" class="overlay-close" data-close-code="KeyY" aria-label="Close dialogue">✕</button><div class="kicker" id="npcrole">NPC</div><h2 id="npcname">Broker</h2><div class="cashline" id="npccash"></div><p id="npctext" class="npc-text"></p><div class="grid" id="npcgrid"></div><div class="hint">Tap a choice · Y / ✕ to leave</div></div></div>
 <div id="death" class="hidden"><h2></h2><p></p><div class="row"><button id="specnext">NEXT VIEW</button><button id="quit1">LEAVE MATCH</button></div></div>
 <div id="endscreen" class="screen hidden"><div class="panel end-panel"><div class="kicker"></div><h1></h1><h3></h3><div class="statgrid"></div><div class="row"><button id="again" class="cta">PLAY AGAIN</button><button id="tomenu">MAIN MENU</button></div></div></div>
 <div id="pause" class="overlay hidden">

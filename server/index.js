@@ -1,7 +1,7 @@
 // HTTP static server + WebSocket game server (one process, one port).
 import http from 'node:http';
 import { readFileSync, statSync } from 'node:fs';
-import { gzipSync } from 'node:zlib';
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -21,17 +21,39 @@ const TYPES = {
   '.glb': 'model/gltf-binary', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.md': 'text/markdown; charset=utf-8',
 };
 const cache = new Map();
+const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.svg', '.glb', '.md']);
 
 function load(file) {
   const st = statSync(file);
   if (!st.isFile()) return null;
   let hit = cache.get(file);
-  if (!hit || hit.mtime !== st.mtimeMs) {
+  if (!hit || hit.mtime !== st.mtimeMs || hit.size !== st.size) {
     const raw = readFileSync(file);
-    hit = { mtime: st.mtimeMs, raw, gz: gzipSync(raw) };
+    hit = {
+      mtime: st.mtimeMs,
+      size: st.size,
+      raw,
+      etag: `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`,
+      gz: null,
+      br: null,
+    };
     cache.set(file, hit);
   }
   return hit;
+}
+
+function encoded(file, hit, acceptEncoding) {
+  if (!COMPRESSIBLE.has(path.extname(file))) return { body: hit.raw, encoding: null };
+  const accept = String(acceptEncoding ?? '');
+  if (accept.includes('br')) {
+    hit.br ??= brotliCompressSync(hit.raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } });
+    return { body: hit.br, encoding: 'br' };
+  }
+  if (accept.includes('gzip')) {
+    hit.gz ??= gzipSync(hit.raw, { level: 9 });
+    return { body: hit.gz, encoding: 'gzip' };
+  }
+  return { body: hit.raw, encoding: null };
 }
 
 const server = http.createServer((req, res) => {
@@ -46,16 +68,24 @@ const server = http.createServer((req, res) => {
     try {
       const f = load(file);
       if (!f) break;
-      const gzip = String(req.headers['accept-encoding'] ?? '').includes('gzip');
       const headers = {
         'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream',
+        // Unhashed filenames: always revalidate, but ETag makes unchanged
+        // assets a cheap 304 instead of a full re-download.
         'Cache-Control': 'no-cache',
+        ETag: f.etag,
         Vary: 'Accept-Encoding',
       };
-      if (gzip) headers['Content-Encoding'] = 'gzip';
-      headers['Content-Length'] = (gzip ? f.gz : f.raw).length;
+      if (req.headers['if-none-match'] === f.etag) {
+        res.writeHead(304, headers);
+        res.end();
+        return;
+      }
+      const { body, encoding } = encoded(file, f, req.headers['accept-encoding']);
+      if (encoding) headers['Content-Encoding'] = encoding;
+      headers['Content-Length'] = body.length;
       res.writeHead(200, headers);
-      res.end(gzip ? f.gz : f.raw);
+      res.end(req.method === 'HEAD' ? undefined : body);
       return;
     } catch { break; }
   }

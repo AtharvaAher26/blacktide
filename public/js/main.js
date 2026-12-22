@@ -21,6 +21,7 @@ import { LocalPlayer } from './player.js';
 import { HUD } from './hud.js';
 import { Entities } from './entities.js';
 import { ViewModel } from './viewmodel.js';
+import { dailyMutator, mutatorById, xpForMatch, levelForXp } from '../../shared/design.js';
 
 const $ = (id) => document.getElementById(id);
 const V3 = THREE.Vector3;
@@ -446,6 +447,9 @@ function drawOperatorPreview() {
 }
 
 function bindMenus() {
+  const daily = dailyMutator();
+  const dailyEl = $('dailyevent');
+  if (dailyEl) dailyEl.innerHTML = `<b>${daily.icon} ${daily.name}</b><br><span>${daily.desc}</span>`;
   const seg = (id, key, after) => {
     const el = $(id);
     const paint = () => el.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(settings[key])));
@@ -536,12 +540,13 @@ function openOverlay(name) {
   if (name !== 'chat') input.unlock();
   if (name === 'buy') {
     $('buymenu').querySelector('.grid').dataset.key = '';
-    hud.buyMenu(G.me, G.squad, buy);
+    hud.buyMenu(G.me, G.squad, buy, G.mutator);
     hud.show('buymenu', true);
   } else if (name === 'loadout') {
     hud.loadoutMenu(pickLoadout);
     hud.show('loadoutmenu', true);
-  } else if (name === 'bag') { hud.bagMenu(G.me, (i) => send({ t: 'baguse', i }), (i) => send({ t: 'bagdrop', i })); hud.show('bagmenu', true); }
+  } else if (name === 'npc') { hud.show('npcmenu', true); send({ t: 'npc', choice: 'greet' }); }
+  else if (name === 'bag') { hud.bagMenu(G.me, (i) => send({ t: 'baguse', i }), (i) => send({ t: 'bagdrop', i })); hud.show('bagmenu', true); }
   else if (name === 'map') hud.show('bigmap', true);
   else if (name === 'pause') hud.show('pause', true);
   else if (name === 'chat') {
@@ -557,7 +562,7 @@ function closeOverlay(silent) {
   const open = G.overlay;
   if (!open) return;
   G.overlay = null;
-  for (const id of ['buymenu', 'loadoutmenu', 'bigmap', 'pause', 'bagmenu']) hud.show(id, false);
+  for (const id of ['buymenu', 'loadoutmenu', 'bigmap', 'pause', 'bagmenu', 'npcmenu']) hud.show(id, false);
   if (open === 'chat') {
     $('chatinput').classList.add('hidden');
     $('chatinput').blur();
@@ -582,6 +587,7 @@ function startGame(m) {
   G.squadId = m.squad;
   G.plane = m.plane;
   G.variant = m.variant ?? 'br';
+  G.mutator = m.mutator ? mutatorById(m.mutator.id) : dailyMutator();
   G.mapId = m.mapId ?? settings.mapId;
   settings.mapId = G.mapId;
   setMap(G.mapId, true);
@@ -668,7 +674,7 @@ function onSnapshot(m) {
 
   syncWeapons(me);
   hud.squadList(m.squad, G.myId, local.body);
-  if (G.overlay === 'buy') hud.buyMenu(me, m.squad, buy);
+  if (G.overlay === 'buy') hud.buyMenu(me, m.squad, buy, G.mutator);
   if (G.overlay === 'bag') hud.bagMenu(me, (i) => send({ t: 'baguse', i }), (i) => send({ t: 'bagdrop', i }));
 }
 
@@ -707,6 +713,7 @@ function onEvent(e) {
     case 'crate': entities.openCrate(e.id); break;
     case 'roster': entities.addRoster(e.r); break;
     case 'note': hud.note(e.text, e.kind); break;
+    case 'npc': if (G.overlay !== 'npc') openOverlay('npc'); hud.npcMenu(e, (choice) => { if (choice === 'leave') closeOverlay(); else send({ t: 'npc', choice }); }); break;
     case 'pickup':
       hud.note(e.label, 'good');
       if (e.type === 'cash') sound.cash();
@@ -833,7 +840,7 @@ function onTeleport(e) {
 
 function onEnd(m) {
   ticket.clear();
-  try { const st = JSON.parse(localStorage.getItem('blacktide-stats') || '{"matches":0,"wins":0,"kills":0,"damage":0}'); st.matches++; st.wins += m.win ? 1 : 0; st.kills += m.kills; st.damage += m.damage; st.xp = (st.xp ?? 0) + m.kills * 100 + Math.round(m.damage / 10) + (m.win ? 500 : 100); st.level = 1 + Math.floor(Math.sqrt(st.xp / 500)); const today = new Date().toDateString(); if (st.dailyDay !== today) { st.dailyDay = today; st.dailyKills = 0; } st.dailyKills = (st.dailyKills ?? 0) + m.kills; m.xpGain = m.kills * 100 + Math.round(m.damage / 10) + (m.win ? 500 : 100); localStorage.setItem('blacktide-stats', JSON.stringify(st)); m.career = st; } catch {}
+  try { const st = JSON.parse(localStorage.getItem('blacktide-stats') || '{"matches":0,"wins":0,"kills":0,"damage":0}'); st.matches++; st.wins += m.win ? 1 : 0; st.kills += m.kills; st.damage += m.damage; m.xpGain = xpForMatch(m); st.xp = (st.xp ?? 0) + m.xpGain; st.level = levelForXp(st.xp); const today = new Date().toDateString(); if (st.dailyDay !== today) { st.dailyDay = today; st.dailyKills = 0; } st.dailyKills = (st.dailyKills ?? 0) + m.kills; localStorage.setItem('blacktide-stats', JSON.stringify(st)); m.career = st; } catch {}
   setScreen('end');
   hud.endScreen(m);
   sound.say(m.win ? 'Victory. Your squad is the last one standing.' : `Match over. You placed number ${m.placement}.`);
@@ -1010,7 +1017,9 @@ function findInteraction() {
     if (id !== G.myId && st === ST.DOWNED && near(x, y, z, 2.6)) return { type: 'revive', id, hold: true, label: `Hold to revive ${name}` };
   }
   for (const a of entities.actors.values()) if (a.state === ST.DOWNED && entities.roster.get(a.id)?.squad !== G.squadId && near(a.x,a.y,a.z,2.3)) return { type:'finisher', id:a.id, label:'FINISHER' };
-  for (const s of map.buyStations) if (near(s[0], s[1], s[2], 3.6)) return { type: 'buy', label: 'Buy Station' };
+  for (const s of map.buyStations) if (near(s[0], s[1], s[2], 3.6)) return { type: 'buy', label: 'Buy Station · <b>Y</b> Talk to broker' };
+  const camp = (map.adventure ?? []).find((p) => p.id === 'camp');
+  if (camp && Math.hypot(b.x - camp.x, b.z - camp.z) < 7) return { type: 'npc', label: 'Talk to Old Sol' };
   for (const d of entities.drops) if (d.landed && !d.used && near(d.x, d.y, d.z, 3.6)) return { type: 'loadout', id: d.id, label: 'Loadout Drop' };
   for (const c of entities.crates.values()) if (!c.open && near(c.x, c.y, c.z, 2.9)) return { type: 'crate', id: c.id, label: 'Open supply crate' };
   for (const k of entities.contracts.values()) {
@@ -1045,6 +1054,7 @@ function interact(it) {
   } else if (it.type === 'zipline') { G.zip = { from: [local.body.x, local.body.y, local.body.z], to: it.to, t: 0 }; }
   else if (it.type === 'finisher') send({ t:'finisher', id:it.id });
   else if (it.type === 'buy') openOverlay('buy');
+  else if (it.type === 'npc') openOverlay('npc');
   else if (it.type === 'car') send({ t: 'car', a: 'enter', id: it.id });
   else if (it.type === 'exit') send({ t: 'car', a: 'exit' });
   else if (it.type === 'loadout') { G.loadoutDrop = it.id; openOverlay('loadout'); }
@@ -1059,7 +1069,7 @@ function interact(it) {
 function handleKeys() {
   const me = G.me, t = now();
   if (G.overlay) {
-    const close = (input.hit('Escape') && t - G.overlayAt > 0.25) || (G.overlay === 'map' && input.hit('KeyM')) || (G.overlay === 'bag' && (input.hit('Tab') || input.hit('KeyB'))) || ((G.overlay === 'buy' || G.overlay === 'loadout') && input.hit('KeyF'));
+    const close = (input.hit('Escape') && t - G.overlayAt > 0.25) || (G.overlay === 'map' && input.hit('KeyM')) || (G.overlay === 'bag' && (input.hit('Tab') || input.hit('KeyB'))) || ((G.overlay === 'buy' || G.overlay === 'loadout') && input.hit('KeyF')) || (G.overlay === 'npc' && input.hit('KeyY'));
     if (close) closeOverlay();
     else if (G.overlay === 'buy') {
       const grid = $('buymenu').querySelectorAll('.item');
@@ -1073,6 +1083,7 @@ function handleKeys() {
   if (input.hit('Escape') && !input.locked) { openOverlay('pause'); return; }
   if (input.hit('Tab') || input.hit('KeyB')) { openOverlay('bag'); return; }
   if (input.hit('KeyM')) { openOverlay('map'); return; }
+  if (input.hit('KeyY') && local.state === ST.GROUND && !G.car) { openOverlay('npc'); return; }
   if (input.hit('Enter')) { openOverlay('chat'); return; }
   if (local.state === ST.PLANE && input.hit('Space') && !G.dead) send({ t: 'jump' });
   if (G.dead) {

@@ -3,13 +3,16 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RARITY, CHUTES } from '../../shared/config.js';
 import { rig, makeModel, solveLimb, rollTo, turnAbout } from './rig.js';
+import { damp, locomotionWeights } from './anim.js';
 
 export { rig, loadRig } from './rig.js';
 
 const tmpColor = new THREE.Color();
 const V3 = THREE.Vector3;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const ease = (v, target, rate, dt) => v + (target - v) * Math.min(1, rate * dt);
+// Frame-rate-independent exponential damping (see anim.js). Rates are
+// tuned a touch hotter than the old linear ease to keep the same feel.
+const ease = (v, target, rate, dt) => damp(v, target, rate * 1.15, dt);
 
 function tint(geo, color) {
   const n = geo.attributes.position.count;
@@ -398,6 +401,32 @@ export class Soldier {
     }
   }
 
+  // Normalized multi-clip blend. Sequential slerp with cumulative weights is
+  // equivalent to a weighted blend for the small clip counts used here and
+  // avoids allocating per bone/per frame.
+  sampleBlend(entries) {
+    const active = entries.filter((e) => e.clip && e.weight > 0.001);
+    if (!active.length) return;
+    const total = active.reduce((sum, e) => sum + e.weight, 0);
+    for (const r of this.rest) {
+      const bone = r.b;
+      let done = 0;
+      for (const e of active) {
+        const track = e.clip.tracks.get(bone.name);
+        if (track?.q) _q.fromArray(track.q.evaluate(e.time)); else _q.copy(r.q);
+        if (track?.p) _a.fromArray(track.p.evaluate(e.time)); else _a.copy(r.p);
+        if (!done) { bone.quaternion.copy(_q); bone.position.copy(_a); }
+        else {
+          const w = e.weight / (done + e.weight);
+          bone.quaternion.slerp(_q, w);
+          bone.position.lerp(_a, w);
+        }
+        done += e.weight;
+      }
+      void total;
+    }
+  }
+
   // state: { state, crouch, sprint, ads, pitch, speed, move (radians away from facing),
   //          lean (-1..1), slide, reload }
   pose(dt, s) {
@@ -416,11 +445,21 @@ export class Soldier {
     if (Math.abs(move) > 1.75) move -= Math.sign(move) * Math.PI;
     this.twist = ease(this.twist, ground && s.sprint && s.speed > 0.5 ? move : 0, 8, dt);
     const run = rig.clips.Run, idle = rig.clips.Idle;
+    const walkClip = (this.gunId && rig.clips.Run_Gun) ? rig.clips.Run_Gun : run;
     this.phase = (this.phase + dt * clamp(s.speed / 4.6, 0.65, 1.4)) % run.duration;
     // a planted foot must cover the ground the body moves over while it is down
     this.gait = (this.gait + dt * (ground ? s.speed : 0) * stance(s.speed) / stride(s.speed, this.crouch)) % 1;
 
-    this.sample(idle, this.clock % idle.duration, run, this.phase, this.moving * this.sprint);
+    // Idle / armed-walk / sprint 3-way blend, phase-locked by cycle fraction
+    // so feet do not pop when the weights cross. Procedural legs + gun IK
+    // still run afterwards and own final foot/hand placement.
+    const weights = locomotionWeights({ speed: ground ? s.speed : 0, sprint: this.sprint, ground });
+    const cycle = run.duration ? this.phase / run.duration : 0;
+    this.sampleBlend([
+      { clip: idle, time: this.clock % idle.duration, weight: weights.idle },
+      { clip: walkClip, time: cycle * walkClip.duration, weight: weights.walk },
+      { clip: run, time: this.phase, weight: weights.run },
+    ]);
     this.bones.Body.position.y += rig.lift;
     this.showChute(s.state === 2);
     this.gun.visible = ground && !!this.gunId;

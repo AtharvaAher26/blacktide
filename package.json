@@ -3,7 +3,13 @@
   "version": "1.0.0",
   "main": "server/index.js",
   "scripts": {
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "check:design": "node tools/check-design.mjs",
+    "sim:economy": "node tools/sim-economy.mjs --runs 20000",
+    "audit:assets": "node tools/audit-assets.mjs",
+    "test:design": "node tools/test-design.mjs",
+    "test:engine": "node tools/test-engine.mjs",
+    "test": "node tools/test-design.mjs && node tools/test-engine.mjs && node tools/test-physics.mjs && node tools/test-combat.mjs && node tools/test-bag.mjs && node tools/test-maps.mjs && node tools/test-windows.mjs && node tools/test-all.mjs"
   },
   "description": "BLACKTIDE - browser multiplayer battle royale",
   "dependencies": {

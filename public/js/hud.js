@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { ST, PLAYER, WEAPONS, RARITY, STREAKS, SHOP, LOADOUTS, AMMO_TYPES, PERKS, BAGS, ATTACHMENTS } from '../../shared/config.js';
 import { HALF, MAPS } from '../../shared/map.js';
+import { shopPrice } from '../../shared/design.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -538,23 +539,40 @@ export class HUD {
   }
 
   // ---------- menus ----------
-  buyMenu(me, squad, onBuy) {
+  buyMenu(me, squad, onBuy, mutator = null) {
     const root = $('buymenu');
-    root.querySelector('.cashline').textContent = '$' + me.cash.toLocaleString('en-US');
+    root.querySelector('.cashline').textContent = '$' + me.cash.toLocaleString('en-US') + (mutator ? ` · ${mutator.icon} ${mutator.name}` : '');
     const grid = root.querySelector('.grid');
     const deadMate = squad.some((m) => m[4] === ST.DEAD);
-    const key = me.cash + '|' + deadMate + '|' + (me.streaks?.join(',') ?? me.streak) + '|' + me.satchel + me.sensor + me.token;
+    const key = (mutator?.id ?? '') + '|' + me.cash + '|' + deadMate + '|' + (me.streaks?.join(',') ?? me.streak) + '|' + me.satchel + me.sensor + me.token;
     if (grid.dataset.key === key) return;
     grid.dataset.key = key;
     grid.innerHTML = '';
     SHOP.forEach((item, i) => {
       const b = document.createElement('button');
-      const ok = me.cash >= item.price && (item.id !== 'redeploy' || deadMate) && !(item.id==='satchel'&&me.satchel) && !(item.id==='sensor'&&me.sensor) && !(item.id==='token'&&me.token);
+      const price = shopPrice(item, mutator);
+      const ok = me.cash >= price && (item.id !== 'redeploy' || deadMate) && !(item.id==='satchel'&&me.satchel) && !(item.id==='sensor'&&me.sensor) && !(item.id==='token'&&me.token);
       b.className = 'item' + (ok ? '' : ' no');
-      b.innerHTML = `<b>${i + 1}. ${item.name}</b><small>${item.desc}</small><em>$${item.price.toLocaleString('en-US')}</em>`;
+      b.innerHTML = `<b>${i + 1}. ${item.name}</b><small>${item.desc}</small><em>$${price.toLocaleString('en-US')}${price !== item.price ? ` <s>$${item.price.toLocaleString('en-US')}</s>` : ''}</em>`;
       b.onclick = () => onBuy(item.id);
       grid.append(b);
     });
+  }
+
+  npcMenu(ev, onChoice) {
+    $('npcrole').textContent = `${ev.npc.role} · ${ev.npc.place}`.toUpperCase();
+    $('npcname').textContent = ev.npc.name;
+    $('npccash').textContent = '$' + (ev.cash ?? 0).toLocaleString('en-US');
+    $('npctext').textContent = `“${ev.text}”`;
+    const grid = $('npcgrid'); grid.innerHTML = '';
+    for (const choice of ev.choices ?? []) {
+      const b = document.createElement('button');
+      const ok = (ev.cash ?? 0) >= choice.cost;
+      b.className = 'item' + (ok ? '' : ' no');
+      b.innerHTML = `<b>${esc(choice.label)}</b><small>${esc(choice.desc)}</small><em>${choice.cost ? '$' + choice.cost : 'FREE'}</em>`;
+      b.onclick = () => onChoice(choice.id);
+      grid.append(b);
+    }
   }
 
   loadoutMenu(onPick) {
@@ -570,7 +588,7 @@ export class HUD {
   }
 
   lobby(msg) {
-    $('lobbyinfo').textContent = `ROOM “${msg.room.toUpperCase()}” · ${MAPS[msg.mapId]?.name ?? 'KESTREL ISLAND'} · ${(msg.variant ?? 'br').toUpperCase()} · ${msg.mode.toUpperCase()} · ${msg.diff.toUpperCase()} BOTS · ${msg.size} OPERATORS`;
+    $('lobbyinfo').textContent = `ROOM “${msg.room.toUpperCase()}” · ${MAPS[msg.mapId]?.name ?? 'KESTREL ISLAND'} · ${(msg.variant ?? 'br').toUpperCase()} · ${msg.mode.toUpperCase()} · ${msg.diff.toUpperCase()} BOTS · ${msg.size} OPERATORS${msg.mutator ? ` · ${msg.mutator.icon} ${msg.mutator.name}` : ''}`;
     $('lobbycount').textContent = msg.countdown === null ? 'WAITING' : `DEPLOYING IN ${msg.countdown}`;
     $('lobbyplayers').innerHTML = msg.players.map((n) => `<span>${esc(n)}</span>`).join('') + `<span style="opacity:.5">+ ${Math.max(0, msg.size - msg.players.length)} bots</span>`;
   }

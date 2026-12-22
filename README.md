@@ -26,6 +26,8 @@ For full mouse control, open the game in its own browser tab. Embedded preview f
 - Buy stations: plates, ammo, UAV, airstrike, cluster strike, self-revive, gas mask, loadout drop, squad redeploy, satchel, sensor, token, equipment pack.
 - Downed and revive, Gulag 1v1, closing gas, squad list (health/armor/cash/kills/distance/leader), leader orders (U), squad quick chat (5-0), squad-wipe banner, spectate member cycle ([ ]), end-of-match stats.
 - 9 named districts on one island; roads route around buildings, and bots loot/clear buildings including upper floors via stairs.
+- Daily mutator event, bot personality radio chatter, and talkable NPC brokers at Buy Stations / Abandoned Camp (Y). Design/balance bible: `DESIGN.md`; economy sim: `node tools/sim-economy.mjs`; conflict checker: `node tools/check-design.mjs`.
+- Browser-native engine systems: clearance-aware bot navigation with path smoothing, fixed-substep collision, blended soldier animation, chunked/splat-detailed terrain, Meshopt GLBs with LOD/instancing. Agent workflow + skipped Unity/Unreal/Godot MCP rationale: `AGENT_SKILLS.md`; asset audit: `node tools/audit-assets.mjs`.
 
 ## Controls
 
@@ -37,10 +39,11 @@ For full mouse control, open the game in its own browser tab. Embedded preview f
 | F | Loot / use / hold to revive | 1, 2 | Swap weapon |
 | 3 | Killstreak, Shift+3 cycle | 4 | Armor plate |
 | Q / E | Lean peek | H / J / T | Stun / smoke / throwing knife |
-| B | Pulse sensor | I | Inspect weapon |
+| N | Pulse sensor | I | Inspect weapon |
 | U | Squad leader order | 5-0 | Squad quick chat |
 | G | Frag grenade | V | Melee |
-| Z or middle mouse | Ping | M or Tab | Tactical map |
+| Z or middle mouse | Ping | M | Tactical map |
+| Tab / B | Bag inventory | Y | Talk to NPC |
 | Enter | Chat | Esc | Pause |
 
 ## Layout

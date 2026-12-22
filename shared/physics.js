@@ -2,6 +2,12 @@
 const CELL = 8;
 const STEP = 0.55;
 const EPS = 1e-4;
+// Jolt-style stability without a physics engine: bounded frame time, fixed
+// maximum substep, swept vertical collision (below), contact reporting and
+// small-overlap depenetration. The world is AABBs + a heightfield, so a full
+// rigid-body solver would add weight without adding useful behaviour.
+export const PHYSICS_MAX_DT = 0.05;
+export const PHYSICS_STEP = 1 / 120;
 // Hard cap on upward speed (PLAYER.jump is 5.9). Anything faster is a stacked
 // double-jump or bad state, and must never tunnel through a floor slab.
 export const MAX_RISE_VY = 6.5;
@@ -89,18 +95,58 @@ export class World {
         continue;
       }
       body.blocked = true;
-      if (axis === 0) body.x = delta > 0 ? b.x0 - r - 0.001 : b.x1 + r + 0.001;
-      else body.z = delta > 0 ? b.z0 - r - 0.001 : b.z1 + r + 0.001;
+      if (axis === 0) {
+        body.x = delta > 0 ? b.x0 - r - 0.001 : b.x1 + r + 0.001;
+        body.contact.x = delta > 0 ? -1 : 1;
+        if ((delta > 0 && body.vx > 0) || (delta < 0 && body.vx < 0)) body.vx = 0;
+      } else {
+        body.z = delta > 0 ? b.z0 - r - 0.001 : b.z1 + r + 0.001;
+        body.contact.z = delta > 0 ? -1 : 1;
+        if ((delta > 0 && body.vz > 0) || (delta < 0 && body.vz < 0)) body.vz = 0;
+      }
+    }
+  }
+
+  // Push a body out of a small horizontal overlap (spawn/mantle/network
+  // correction) along the shallowest face. Deep overlaps are left alone:
+  // ejecting those sideways could throw a player through a building.
+  _depenetrate(body) {
+    const r = body.r;
+    for (const b of this.query(body.x - r, body.z - r, body.x + r, body.z + r, [])) {
+      if (body.x + r <= b.x0 || body.x - r >= b.x1 || body.z + r <= b.z0 || body.z - r >= b.z1) continue;
+      if (body.y >= b.y1 - EPS || body.y + body.h <= b.y0 + EPS) continue;
+      if (b.y1 - body.y <= STEP && b.y0 <= body.y + 0.1) continue; // a step, handled by _axis
+      const pushes = [
+        [body.x + r - b.x0, -1, 0], [b.x1 - (body.x - r), 1, 0],
+        [body.z + r - b.z0, 0, -1], [b.z1 - (body.z - r), 0, 1],
+      ].sort((a, c) => a[0] - c[0]);
+      const [depth, nx, nz] = pushes[0];
+      if (depth > 0.45) continue;
+      body.x += nx * (depth + 0.001);
+      body.z += nz * (depth + 0.001);
+      body.blocked = true;
+      body.contact.x = nx; body.contact.z = nz;
+      if (nx && ((nx < 0 && body.vx > 0) || (nx > 0 && body.vx < 0))) body.vx = 0;
+      if (nz && ((nz < 0 && body.vz > 0) || (nz > 0 && body.vz < 0))) body.vz = 0;
     }
   }
 
   // body: { x, y, z, vx, vy, vz, h, r, onGround }
   move(body, dt) {
-    if (body.vy > MAX_RISE_VY) body.vy = MAX_RISE_VY;
-    const m = Math.max(Math.abs(body.vx), Math.abs(body.vy), Math.abs(body.vz)) * dt;
-    const steps = Math.max(1, Math.ceil(m / 0.22));
-    const sdt = dt / steps;
+    if (![body.x, body.y, body.z].every(Number.isFinite)) return;
+    for (const k of ['vx', 'vy', 'vz']) if (!Number.isFinite(body[k])) body[k] = 0;
+    body.vx = Math.max(-80, Math.min(80, body.vx));
+    body.vz = Math.max(-80, Math.min(80, body.vz));
+    body.vy = Math.max(-70, Math.min(MAX_RISE_VY, body.vy));
+    const frameDt = Math.max(0, Math.min(PHYSICS_MAX_DT, Number.isFinite(dt) ? dt : 0));
+    body.contact = { x: 0, z: 0, ground: false, ceiling: false };
     body.blocked = false;
+    if (!frameDt) return;
+    this._depenetrate(body);
+    const travel = Math.hypot(body.vx, body.vy, body.vz) * frameDt;
+    const steps = Math.max(1, Math.ceil(frameDt / PHYSICS_STEP), Math.ceil(travel / 0.22));
+    const sdt = frameDt / steps;
+    body.substeps = steps;
     for (let s = 0; s < steps; s++) this._step(body, sdt);
   }
 
@@ -124,9 +170,11 @@ export class World {
         body.y = b.y1;
         body.vy = 0;
         body.onGround = true;
+        body.contact.ground = true;
       } else if (body.vy > 0 && prevY + body.h <= b.y0 + EPS && body.y + body.h >= b.y0) {
         body.y = b.y0 - body.h;
         body.vy = 0;
+        body.contact.ceiling = true;
       } else if (body.y < b.y1 && body.y + body.h > b.y0 && prevY < b.y1 - EPS && prevY + body.h <= b.y1 + EPS && b.y0 > prevY + EPS) {
         // Already penetrating an overhead box (entered sideways, mantled or
         // teleported into it) with the head still below its top: resolve back
@@ -140,6 +188,7 @@ export class World {
       body.y = th;
       if (body.vy < 0) body.vy = 0;
       body.onGround = true;
+      body.contact.ground = true;
     }
     if (wasGround && !body.onGround && body.vy <= 0) {
       const g = this.groundBelow(body.x, body.y, body.z, r, 0.42);
@@ -147,6 +196,7 @@ export class World {
         body.y = g;
         body.vy = 0;
         body.onGround = true;
+        body.contact.ground = true;
       }
     }
   }

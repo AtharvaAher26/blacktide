@@ -8,6 +8,7 @@ import { generateMap, MAPS } from '../shared/map.js';
 import { World, hitActor, stepNade } from '../shared/physics.js';
 import { CAR, distToCar, seatPos, stepCar, rayCar, exitSpot, pushOut } from '../shared/vehicle.js';
 import { Nav } from './nav.js';
+import { dailyMutator, mutatorById, shopPrice, personalityFor, radioLine, NPCS, NPC_CHOICES, npcRumor, ECONOMY } from '../shared/design.js';
 import { initBot, thinkBot, botHear } from './bots.js';
 
 export { stepNade };
@@ -155,7 +156,9 @@ export class Hub {
 }
 
 export class Match {
-  constructor(hub, room, mode, diffName, variant = 'br', mapId = 'kestrel') {
+  constructor(hub, room, mode, diffName, variant = 'br', mapId = 'kestrel', mutatorId = null) {
+    this.mutator = mutatorId ? mutatorById(mutatorId) : dailyMutator();
+    this.radioAt = 0; this.radioAcc = 0;
     this.mapId = MAPS[mapId] ? mapId : 'kestrel';
     const gm = getMap(this.mapId);
     this.map = gm.map; this.nav = gm.nav;
@@ -211,7 +214,7 @@ export class Match {
   sendLobby() {
     const msg = {
       t: 'lobby', room: this.room, mode: this.mode, diff: this.diffName, size: this.size, variant: this.variant, mapId: this.mapId,
-      countdown: this.countdown === null ? null : Math.ceil(this.countdown),
+      countdown: this.countdown === null ? null : Math.ceil(this.countdown), mutator: { id: this.mutator.id, name: this.mutator.name, desc: this.mutator.desc, icon: this.mutator.icon },
       players: [...this.clients].map((c) => c.name),
     };
     for (const c of this.clients) send(c, msg);
@@ -349,6 +352,7 @@ export class Match {
       });
     }
     for (const c of this.clients) if (c.actor) this.sendStart(c);
+    this.emit({ e: 'announce', text: `${this.mutator.icon} ${this.mutator.name}`, sub: this.mutator.desc, voice: `Daily event. ${this.mutator.name}.` });
   }
 
   closestPlaneT(x, z) {
@@ -377,7 +381,7 @@ export class Match {
       reloadT: 0, plateT: 0, nextShot: 0, fireUntil: 0, lastDamage: -99, lastHurtBy: null,
       downHp: 0, downedBy: null, reviveP: 0, reviver: null, selfReviving: false,
       gulagUsed: false, gulag: null, gulagAt: 0, history: [], tpSeq: 0, lastMoveT: 0, budget: 8, diedAt: 0,
-      palette: Math.floor(this.rand() * 4), charType: ['male', 'female', 'other'][Math.floor(this.rand() * 3)], chute: Math.floor(this.rand() * 4), pingAt: 0, gulagWins: 0, car: null, seat: 0, ranOverAt: -9, ...extra,
+      contractsDone: 0, personality: personalityFor(this.nextId), radioAt: 0, palette: Math.floor(this.rand() * 4), charType: ['male', 'female', 'other'][Math.floor(this.rand() * 3)], chute: Math.floor(this.rand() * 4), pingAt: 0, gulagWins: 0, car: null, seat: 0, ranOverAt: -9, ...extra,
     };
     if (a.bot) {
       a.cash = Math.floor(this.rand() * 20) * 100;
@@ -411,7 +415,7 @@ export class Match {
     send(c, {
       t: 'start', resume: (a.resume ??= randomUUID()), resumed,
       drops: this.drops.map((d) => [d.id, r2(d.x), r2(d.y), r2(d.z), r2(Math.max(0, d.landAt - this.time)), d.used.has(a.id) ? 1 : 0]),
-      id: a.id, squad: a.squad.id, mode: this.mode, variant: this.variant, mapId: this.mapId, plane: this.plane, time: r2(this.time), room: this.room,
+      id: a.id, squad: a.squad.id, mode: this.mode, variant: this.variant, mapId: this.mapId, mutator: { id: this.mutator.id, name: this.mutator.name, desc: this.mutator.desc, icon: this.mutator.icon }, plane: this.plane, time: r2(this.time), room: this.room,
       roster: this.actors.map((x) => [x.id, x.name, x.squad.id, x.palette, x.bot ? 1 : 0, x.charType ?? 'male', x.chute ?? 0]),
       loot: [...this.loot.values()].map(packLoot),
       crates: this.crates.map((cr) => [cr.id, r2(cr.x), r2(cr.y), r2(cr.z), cr.open ? 1 : 0]),
@@ -427,6 +431,66 @@ export class Match {
   toSquad(squad, ev) { for (const m of squad.members) if (m.client) m.client.out.push(ev); }
   toActor(a, ev) { if (a.client) a.client.out.push(ev); }
   notify(a, text, kind = 'info') { this.toActor(a, { e: 'note', text, kind }); }
+
+  // ---------- NPCs & bot radio (local dialogue, no external API) ----------
+  radio(a, trigger, force = false) {
+    if (!a?.bot || !a.squad?.human || this.time < (a.radioAt ?? 0) || (!force && this.time < this.radioAt)) return false;
+    const text = radioLine(a.personality, trigger, this.rand);
+    if (!text) return false;
+    a.radioAt = this.time + 18; this.radioAt = this.time + 7;
+    for (const m of a.squad.members) if (m.client) send(m.client, { t: 'chat', from: `[RADIO] ${a.name}`, text });
+    return true;
+  }
+  updateRadio(dt) {
+    this.radioAcc += dt;
+    if (this.radioAcc < 4 || this.variant === 'tdm' || this.variant === 'arena') return;
+    this.radioAcc = 0;
+    for (const s of this.squads) {
+      if (!s.human) continue;
+      const bot = s.members.find((m) => m.bot && m.state === ST.GROUND);
+      if (!bot) continue;
+      const z = this.zone;
+      const trigger = s.contract ? 'contract' : (z.stage !== 'idle' && Math.hypot(bot.x - z.x, bot.z - z.z) > z.r - 18) ? 'zone' : bot.plates < 2 ? 'loot' : null;
+      if (trigger && this.rand() < 0.55) this.radio(bot, trigger);
+    }
+  }
+  npcHere(a) {
+    const camp = this.map.adventure?.find((p) => p.id === 'camp');
+    if (camp && Math.hypot(a.x - camp.x, a.z - camp.z) < 7 && Math.abs(a.y - this.map.height(camp.x, camp.z)) < 3) return { npc: NPCS[1], place: 'Abandoned Camp' };
+    const i = this.map.buyStations.findIndex((b) => this.near(a, b[0], b[1], b[2], 4.2));
+    if (i >= 0) return { npc: NPCS[i % NPCS.length], place: 'Buy Station' };
+    return null;
+  }
+  onNpc(a, m) {
+    if (!this.canAct(a) || a.gulag) return;
+    const here = this.npcHere(a);
+    if (!here) return this.notify(a, 'No one to talk to here', 'warn');
+    const { npc, place } = here;
+    const choice = ['greet', ...NPC_CHOICES.map((c) => c.id)].includes(m.choice) ? m.choice : 'greet';
+    let text = npc.greeting;
+    if (choice === 'intel') {
+      const cost = ECONOMY.npc.intelCost;
+      const crate = this.crates.filter((c) => !c.open).sort((x, y) => Math.hypot(x.x - a.x, x.z - a.z) - Math.hypot(y.x - a.x, y.z - a.z))[0];
+      if (!crate) text = 'Every crate I know is already open. Save your cash.';
+      else if (a.cash < cost) text = `Intel costs $${cost}. You are short, operator.`;
+      else {
+        a.cash -= cost;
+        const d = Math.round(Math.hypot(crate.x - a.x, crate.z - a.z));
+        text = `Unopened supply crate marked, about ${d}m. Do not walk straight at it.`;
+        this.toSquad(a.squad, { e: 'ping', from: npc.name, fi: a.id, p: [r2(crate.x), r2(crate.y + 1), r2(crate.z)], kind: 'loot', label: 'NPC INTEL: CRATE' });
+      }
+    } else if (choice === 'supplies') {
+      const cost = ECONOMY.npc.supplyCost;
+      const needSlots = (a.bag.some((s) => s.kind === 'med' && s.n < 3) ? 0 : 1) + (a.bag.some((s) => s.kind === 'plates' && s.n <= 3) ? 0 : 1);
+      if (a.cash < cost) text = `Field supplies are $${cost}. Contracts pay, if you are brave.`;
+      else if (this.bagUsed(a) + needSlots > this.bagCap(a)) text = 'Your bag is full. Drop something or upgrade the bag first.';
+      else if (this.bagAdd(a, { kind: 'plates', n: 2 }) && this.bagAdd(a, { kind: 'med', n: 1 })) { a.cash -= cost; text = 'Two plates and a medkit in your bag. Use them before the final circle.'; }
+      else text = 'Cannot pack that. Check your bag.';
+    } else if (choice === 'rumor') {
+      text = npcRumor({ mutator: this.mutator, zonePhase: this.zone.phase, alive: this.actors.filter((x) => x.state !== ST.DEAD).length, mapName: this.map.theme?.name ?? 'the island' });
+    } else if (choice === 'leave') text = 'Stay alive. Dead customers never tip.';
+    this.toActor(a, { e: 'npc', npc: { name: npc.name, role: npc.role, place }, text, choices: NPC_CHOICES, cash: a.cash });
+  }
 
   // ---------- loot ----------
   lootKey(x, z) { return (Math.floor(x / 8) + 2048) * 8192 + (Math.floor(z / 8) + 2048); }
@@ -462,7 +526,7 @@ export class Match {
 
   rollRarity(boost = 0) {
     const r = this.rand() + boost;
-    return r > 1.04 ? 4 : r > 0.92 ? 3 : r > 0.72 ? 2 : r > 0.42 ? 1 : 0;
+    const rr = r + (this.mutator?.rarityBoost ?? 0); return rr > 1.04 ? 4 : rr > 0.92 ? 3 : rr > 0.72 ? 2 : rr > 0.42 ? 1 : 0;
   }
 
   rollWeapon(boost) {
@@ -478,7 +542,7 @@ export class Match {
     if (this.rand() < (hot ? 0.16 : 0.07)) { const ids = Object.keys(ATTACHMENTS); this.addLoot({ type: 'att', att: ids[Math.floor(this.rand() * ids.length)], x, y, z }, silent); return; }
     const r = this.rand();
     if (r < 0.36) this.addLoot({ type: 'w', x, y, z, ...this.rollWeapon(hot ? 0.22 : 0) }, silent);
-    else if (r < 0.57) this.addLoot({ type: 'cash', x, y, z, n: 100 * (2 + Math.floor(this.rand() * 9)) }, silent);
+    else if (r < 0.57) this.addLoot({ type: 'cash', x, y, z, n: Math.round(100 * (2 + Math.floor(this.rand() * 9)) * this.mutator.cashMult) }, silent);
     else if (r < 0.72) this.addLoot({ type: 'plates', x, y, z, n: 1 + Math.floor(this.rand() * 3) }, silent);
     else if (r < 0.9) this.addLoot({ type: 'ammo', x, y, z, at: AMMO_TYPES[Math.floor(this.rand() * 4)] }, silent);
     else if (r < 0.925) this.addLoot({ type: 'nade', x, y, z }, silent);
@@ -507,7 +571,7 @@ export class Match {
     const w = this.rollWeapon(0.18);
     const items = [
       { type: 'w', ...w },
-      { type: 'cash', n: 100 * (6 + Math.floor(this.rand() * 12)) },
+      { type: 'cash', n: Math.round(100 * (6 + Math.floor(this.rand() * 12)) * this.mutator.cashMult) },
       { type: 'plates', n: 2 + Math.floor(this.rand() * 2) },
       { type: 'ammo', at: WEAPONS[w.wid].ammo },
     ];
@@ -519,6 +583,7 @@ export class Match {
     else if (r < 0.36) items.push({ type: ['satchel','sensor','token'][Math.floor(this.rand()*3)] });
     else if (r < 0.44) items.push({ type: 'bag', n: this.rand() < 0.35 ? 3 : 2 });
     else if (r < 0.52) items.push({ type: 'med', n: 1 });
+    if (this.mutator.crateBonus) items.push(this.rand() < 0.5 ? { type: 'cash', n: 500 } : { type: 'plates', n: 2 });
     this.scatter(cr.x, cr.y, cr.z, items);
   }
 
@@ -745,7 +810,7 @@ export class Match {
       }
       if (target) {
         let dmg = def.dmg * RARITY[w.rarity].mult * falloff(best) * (head ? def.head : 1) * (w.att?.includes('suppressor') ? 0.96 : 1);
-        if (a.bot) dmg *= isBot(target) ? (this.variant === 'arena' || this.variant === 'tdm' ? 0.6 : this.time < 340 ? 0.2 : this.time < 620 ? 0.34 : 0.52) : this.diff.dmgScale;
+        if (a.bot) dmg *= isBot(target) ? (this.variant === 'arena' || this.variant === 'tdm' ? 0.6 : this.time < 430 ? 0.2 : this.time < 700 ? 0.3 : 0.48) : this.diff.dmgScale;
         const acc = hits.get(target) ?? { dmg: 0, head: false };
         acc.dmg += dmg;
         acc.head ||= head;
@@ -825,6 +890,7 @@ export class Match {
     t.flags = 0;
     this.emit({ e: 'feed', a: by?.name, ai: by?.id, b: t.name, bi: t.id, w: info.weapon, head: info.head, knock: true });
     this.toSquad(t.squad, { e: 'note', text: `${t.name} is down!`, kind: 'warn' });
+    if (t.bot) this.radio(t, 'down', true);
     this.checkSquad(t.squad);
   }
 
@@ -845,6 +911,7 @@ export class Match {
     if (killer && killer !== t) {
       killer.kills++;
       killer.squad.kills++;
+      if (killer.bot) this.radio(killer, 'kill');
       if (t.squad.id > 0 && t.squad.members.every((m) => m === t || m.state === ST.DEAD)) this.toSquad(killer.squad, { e: 'announce', text: 'SQUAD WIPED', sub: `${killer.name} finished the squad`, voice: 'Enemy squad wiped' });
       t.killedBy = killer;
     }
@@ -1120,6 +1187,7 @@ export class Match {
       case 'baguse': this.useBagItem(a, m.i | 0); break;
       case 'bagdrop': this.dropBagItem(a, m.i | 0); break;
       case 'order': this.onOrder(a, m); break;
+      case 'npc': this.onNpc(a, m); break;
       case 'streakCycle': if (a.streaks?.length > 1) { a.streaks.push(a.streaks.shift()); a.streak = a.streaks[0]; this.notify(a, `Killstreak: ${a.streak}`, 'good'); } break;
       case 'car': this.onCar(a, m); break;
       case 'spec': a.spectate = this.byId.has(m.id) ? m.id : null; break;
@@ -1260,7 +1328,8 @@ export class Match {
     if (!this.canAct(a) || a.gulag || !this.nearBuy(a)) return;
     const item = SHOP.find((i) => i.id === m.item);
     if (!item) return;
-    if (a.cash < item.price) return this.notify(a, 'Not enough cash', 'warn');
+    const price = shopPrice(item, this.mutator);
+    if (a.cash < price) return this.notify(a, 'Not enough cash', 'warn');
     switch (item.id) {
       case 'plates': {
         const cap = a.satchel || a.perk === 'fieldmedic' ? 12 : PLAYER.maxPlates;
@@ -1297,7 +1366,7 @@ export class Match {
         a.streaks.push(item.id); a.streak = a.streaks[0];
         break;
     }
-    a.cash -= item.price;
+    a.cash -= price;
     this.toActor(a, { e: 'bought', item: item.id, label: item.name });
   }
 
@@ -1517,7 +1586,8 @@ export class Match {
   finishContract(squad, ok, reward, text) {
     squad.contract = null;
     if (ok) {
-      for (const m of squad.members) if (m.state !== ST.DEAD) m.cash += reward;
+      reward = Math.round(reward * this.mutator.contractMult);
+      for (const m of squad.members) if (m.state !== ST.DEAD) { m.cash += reward; m.contractsDone = (m.contractsDone ?? 0) + 1; }
       this.toSquad(squad, { e: 'announce', text: 'CONTRACT COMPLETE', sub: `+$${reward} ${text ?? ''}`, voice: 'Contract complete' });
     } else this.toSquad(squad, { e: 'note', text: text ?? 'Contract failed', kind: 'warn' });
   }
@@ -1890,7 +1960,7 @@ export class Match {
       const a = c.actor;
       if (!a) continue;
       const board = [...this.actors].sort((x, y) => y.kills - x.kills || y.damage - x.damage).slice(0, 10).map((x) => [x.name, x.kills, Math.round(x.damage)]);
-      send(c, { t: 'end', win: a.squad === winner, placement: a.squad.placement || 1, squads: this.squads.length, kills: a.kills, damage: Math.round(a.damage), time: Math.round(this.time), winners: winnerNames, board, mvp: board[0]?.[0] ?? null, variant: this.variant, mapId: this.mapId, tdmScore: this.tdmScore });
+      send(c, { t: 'end', win: a.squad === winner, placement: a.squad.placement || 1, squads: this.squads.length, kills: a.kills, contracts: a.contractsDone ?? 0, damage: Math.round(a.damage), time: Math.round(this.time), winners: winnerNames, board, mvp: board[0]?.[0] ?? null, variant: this.variant, mapId: this.mapId, tdmScore: this.tdmScore });
     }
     // players who were waiting for this match go straight into the next lobby
     for (const c of [...this.clients]) if (!c.actor) this.hub.join(c, c.joinInfo);
@@ -1999,6 +2069,7 @@ export class Match {
     for (const a of this.actors) if (a.token && a.state === ST.DEAD && this.time - a.diedAt > 5 && this.variant !== 'tdm' && this.variant !== 'arena') { a.token = false; a.squad.placement = 0; this.redeploy(a, a.squad.members.find((m)=>m.state===ST.GROUND)?.x ?? this.zone.x, a.squad.members.find((m)=>m.state===ST.GROUND)?.z ?? this.zone.z, 120); this.toActor(a,{e:'redeployed'}); this.toSquad(a.squad,{e:'note',text:`${a.name} used Redeploy Token`,kind:'good'}); }
     this.updateGulags(dt);
     this.updateContracts(dt);
+    this.updateRadio(dt);
     this.updateUAV(dt);
     this.snapAcc += dt;
     if (this.snapAcc >= 1 / SNAP_RATE - 0.001) {

@@ -1,11 +1,12 @@
 // What bots do besides shoot: take cover, spend cash, run contracts and call in killstreaks.
 import { ST, PLAYER, SHOP, LOADOUTS } from '../shared/config.js';
 import { rayCar } from '../shared/vehicle.js';
+import { shopPrice } from '../shared/design.js';
 
 
 const VALUE = { pistol: 0, shotgun: 3, smg: 3.2, lmg: 3.8, ar: 4.2, sniper: 3.5 };
 export const value = (w) => (w ? VALUE[w.wid ?? w.id] + w.rarity * 0.6 : -5);
-const PRICE = Object.fromEntries(SHOP.map((i) => [i.id, i.price]));
+const priceOf = (match, id) => shopPrice(SHOP.find((i) => i.id === id), match.mutator);
 const poorGuns = (a) => Math.min(value(a.weapons[0]), value(a.weapons[1])) < 4;
 
 // ---------- squad claims ----------
@@ -108,12 +109,12 @@ export function seekCover(match, a) {
 export function shoppingList(match, a) {
   const list = [];
   let cash = a.cash;
-  const add = (id) => { if (cash >= PRICE[id]) { list.push(id); cash -= PRICE[id]; } };
+  const add = (id) => { const price = priceOf(match, id); if (cash >= price) { list.push(id); cash -= price; } };
   if (a.squad.members.some((m) => m.state === ST.DEAD && !m.disconnected)) add('redeploy');
   if (a.plates < 3) add('plates');
   if (!a.satchel && a.cash > 6000) add('satchel');
   if (!a.selfRevive) add('selfrevive');
-  if (!a.streak) add(cash >= PRICE.loadout && poorGuns(a) ? 'loadout' : ['uav', 'airstrike', 'cluster'][a.id % 3]);
+  if (!a.streak) add(cash >= priceOf(match, 'loadout') && poorGuns(a) ? 'loadout' : ['uav', 'airstrike', 'cluster'][a.id % 3]);
   return list;
 }
 

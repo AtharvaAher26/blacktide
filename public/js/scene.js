@@ -268,6 +268,19 @@ function groundTexture(map) {
       const sandH = gt === 'sand' ? 30 : 1.7;
       const sand = Math.max(0, Math.min(1, (sandH - h) * (gt === 'sand' ? 0.08 : 1.6)));
       r += (198 - r) * sand; gg += (170 - gg) * sand; b += (116 - b) * sand;
+      // Terrain3D-style splat detail baked into the ground map: rock strata
+      // on steep faces, scree speckle, wet shoreline, dry high ridges and
+      // shallow erosion channels. No extra textures or draw calls.
+      const strata = rock * (0.5 + 0.5 * Math.sin(h * 2.1 + n1 * 5.0));
+      r += (86 - r) * strata * 0.35; gg += (82 - gg) * strata * 0.35; b += (76 - b) * strata * 0.35;
+      const scree = rock * Math.max(0, noise2(x * 2.6, z * 2.6, 61) - 0.62) * 1.8;
+      r += 34 * scree; gg += 32 * scree; b += 28 * scree;
+      const wet = Math.max(0, Math.min(1, (0.55 - h) * 2.2));
+      r *= 1 - wet * 0.38; gg *= 1 - wet * 0.34; b *= 1 - wet * 0.26;
+      const ridge = Math.max(0, Math.min(1, (h - 17) / 14)) * (1 - rock * 0.5);
+      r += (176 - r) * ridge * 0.28; gg += (164 - gg) * ridge * 0.28; b += (128 - b) * ridge * 0.28;
+      const channel = Math.max(0, 1 - Math.abs(fbm(x / 18, z / 18, 71, 3) - 0.5) * 9) * Math.min(1, slope);
+      r *= 1 - channel * 0.16; gg *= 1 - channel * 0.14; b *= 1 - channel * 0.1;
       const v = (n2 - 0.4) * 34 + (noise2(x * 1.7, z * 1.7, 5) - 0.5) * 16;
       const i = (py * 640 + px) * 4;
       img.data[i] = r + v;
@@ -362,28 +375,74 @@ function groundTexture(map) {
   return c;
 }
 
-function buildTerrain(map, canvas) {
-  const pos = new Float32Array(HN * HN * 3), uv = new Float32Array(HN * HN * 2);
+// Terrain is split into frustum-culled chunks (Terrain3D/LOD concept), but
+// normals are computed on the full grid first so chunk borders do not seam.
+export function terrainChunkGeometries(map, chunksPerSide = 4) {
+  const cells = HN - 1;
+  const chunkCells = Math.max(1, Math.floor(cells / chunksPerSide));
+  const fullPos = new Float32Array(HN * HN * 3);
+  const fullUv = new Float32Array(HN * HN * 2);
   for (let iz = 0; iz < HN; iz++) {
     for (let ix = 0; ix < HN; ix++) {
       const i = iz * HN + ix;
       const x = -HALF + ix * HM, z = -HALF + iz * HM;
-      pos.set([x, map.heights[i], z], i * 3);
-      uv.set([(x + HALF) / (HALF * 2), 1 - (z + HALF) / (HALF * 2)], i * 2);
+      fullPos.set([x, map.heights[i], z], i * 3);
+      fullUv.set([(x + HALF) / (HALF * 2), 1 - (z + HALF) / (HALF * 2)], i * 2);
     }
   }
-  const idx = [];
-  for (let iz = 0; iz < HN - 1; iz++) {
-    for (let ix = 0; ix < HN - 1; ix++) {
+  const fullIdx = [];
+  for (let iz = 0; iz < cells; iz++) {
+    for (let ix = 0; ix < cells; ix++) {
       const a = iz * HN + ix, b = a + 1, c = a + HN, d = c + 1;
-      idx.push(a, c, b, b, c, d);
+      fullIdx.push(a, c, b, b, c, d);
     }
   }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
+  const full = new THREE.BufferGeometry();
+  full.setAttribute('position', new THREE.BufferAttribute(fullPos, 3));
+  full.setIndex(fullIdx);
+  full.computeVertexNormals();
+  const fullNormal = full.attributes.normal.array;
+
+  const geometries = [];
+  for (let cz = 0; cz < chunksPerSide; cz++) {
+    for (let cx = 0; cx < chunksPerSide; cx++) {
+      const x0 = cx * chunkCells, z0 = cz * chunkCells;
+      const x1 = cx === chunksPerSide - 1 ? cells : x0 + chunkCells;
+      const z1 = cz === chunksPerSide - 1 ? cells : z0 + chunkCells;
+      const w = x1 - x0 + 1, h = z1 - z0 + 1;
+      const pos = new Float32Array(w * h * 3);
+      const uv = new Float32Array(w * h * 2);
+      const normal = new Float32Array(w * h * 3);
+      for (let iz = 0; iz < h; iz++) {
+        for (let ix = 0; ix < w; ix++) {
+          const src = (z0 + iz) * HN + x0 + ix;
+          const dst = iz * w + ix;
+          pos.set(fullPos.subarray(src * 3, src * 3 + 3), dst * 3);
+          uv.set(fullUv.subarray(src * 2, src * 2 + 2), dst * 2);
+          normal.set(fullNormal.subarray(src * 3, src * 3 + 3), dst * 3);
+        }
+      }
+      const idx = [];
+      for (let iz = 0; iz < h - 1; iz++) {
+        for (let ix = 0; ix < w - 1; ix++) {
+          const a = iz * w + ix, b = a + 1, c = a + w, d = c + 1;
+          idx.push(a, c, b, b, c, d);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      geo.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+      geo.setIndex(idx); // Uint16 per chunk: smaller index buffer than one 26k-vertex mesh
+      geo.computeBoundingSphere();
+      geometries.push(geo);
+    }
+  }
+  full.dispose();
+  return geometries;
+}
+
+function buildTerrain(map, canvas) {
   const t = new THREE.CanvasTexture(canvas);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
@@ -413,9 +472,14 @@ function buildTerrain(map, canvas) {
           normal = normalize(normal + (viewMatrix * vec4(pert, 0.0)).xyz * 0.6 * smoothstep(0.2, 0.9, upness));
         }`);
   };
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.receiveShadow = true;
-  return mesh;
+  const group = new THREE.Group();
+  for (const geo of terrainChunkGeometries(map, 4)) {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    group.add(mesh);
+  }
+  return group;
 }
 
 // ---------- structures ----------

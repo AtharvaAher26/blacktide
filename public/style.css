@@ -244,6 +244,10 @@ body.bt-touch #lockhint { display: none !important; }
 .t-stun { right: 112px; bottom: 272px; width: 48px; height: 48px; font-size: 9px; }
 .t-smoke { right: 180px; bottom: 272px; width: 48px; height: 48px; font-size: 8px; }
 .t-bag { right: 14px; top: 292px; width: 48px; height: 48px; font-size: 10px; border-color: var(--acc); }
+.t-talk { right: 14px; top: 350px; width: 48px; height: 48px; font-size: 10px; border-color: var(--teal); }
+.daily-card #dailyevent b { color: var(--acc); letter-spacing: 2px; }
+.daily-card #dailyevent span { opacity: .8; font-size: 13px; line-height: 1.5; }
+.npc-text { font-size: 18px; line-height: 1.55; margin: 14px 0 4px; }
 @media (max-height: 480px) {
   #joy { width: 112px; height: 112px; }
   .t-fire { width: 80px; height: 80px; }
@@ -504,6 +508,7 @@ body.bt-touch.bt-driving #hotbar{display:none}
   .t-ping{left:calc(50% - 118px);right:auto;top:calc(40px + var(--sat));width:48px;height:48px}
   .t-map{left:calc(50% - 62px);right:auto;top:calc(40px + var(--sat));width:48px;height:48px}
   .t-bag{left:calc(50% - 6px);right:auto;top:calc(40px + var(--sat));width:48px;height:48px}
+  .t-talk{left:calc(50% + 106px);right:auto;top:calc(40px + var(--sat));width:48px;height:48px}
   .t-pause{left:calc(50% + 50px);right:auto;top:calc(40px + var(--sat));width:48px;height:48px}
   .t-gas{right:calc(16px + var(--sar));bottom:calc(14px + var(--sab));width:84px;height:84px;font-size:15px;border-color:rgba(111,227,122,.8);background:rgba(20,70,30,.5)}
   .t-rev{right:calc(112px + var(--sar));bottom:calc(22px + var(--sab));width:68px;height:68px}
@@ -580,6 +585,7 @@ body.bt-touch.bt-driving #hotbar{display:none}
   .t-ping{right:calc(8px + var(--sar));top:calc(92px + var(--sat));width:46px;height:46px}
   .t-map{right:calc(8px + var(--sar));top:calc(144px + var(--sat));width:46px;height:46px}
   .t-bag{right:calc(8px + var(--sar));top:calc(196px + var(--sat));width:46px;height:46px}
+  .t-talk{right:calc(8px + var(--sar));top:calc(248px + var(--sat));width:46px;height:46px}
   .t-pause{right:calc(8px + var(--sar));top:calc(248px + var(--sat));width:46px;height:46px}
   .t-streak{right:calc(8px + var(--sar));top:calc(300px + var(--sat));width:46px;height:46px;font-size:8px}
   .t-gas{right:calc(14px + var(--sar));bottom:calc(18px + var(--sab));width:84px;height:84px;font-size:15px;border-color:rgba(111,227,122,.8);background:rgba(20,70,30,.5)}

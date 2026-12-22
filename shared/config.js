@@ -64,20 +64,20 @@ export const STREAKS = {
 };
 
 export const SHOP = [
-  { id: 'plates', name: 'Armor Plates x5', price: 1500, desc: 'Restock your plate carrier' },
-  { id: 'ammo', name: 'Ammo Crate', price: 1000, desc: 'Max ammo, +2 frags' },
-  { id: 'uav', name: 'UAV', price: 4000, desc: 'Reveals nearby hostiles for 30s' },
+  { id: 'plates', name: 'Armor Plates x5', price: 1000, desc: 'Restock your plate carrier' },
+  { id: 'ammo', name: 'Ammo Crate', price: 750, desc: 'Max ammo, +2 frags' },
+  { id: 'uav', name: 'UAV', price: 3500, desc: 'Reveals nearby hostiles for 30s' },
   { id: 'airstrike', name: 'Precision Airstrike', price: 3500, desc: 'Jet bombing run on your mark' },
   { id: 'cluster', name: 'Cluster Strike', price: 3000, desc: 'Saturation bombs on your mark' },
-  { id: 'selfrevive', name: 'Self-Revive Kit', price: 4500, desc: 'Get yourself back up when downed' },
+  { id: 'selfrevive', name: 'Self-Revive Kit', price: 4000, desc: 'Get yourself back up when downed' },
   { id: 'gasmask', name: 'Gas Mask', price: 2000, desc: '12s of gas protection' },
-  { id: 'loadout', name: 'Loadout Drop', price: 8000, desc: 'Call in a Legendary loadout' },
+  { id: 'loadout', name: 'Loadout Drop', price: 6500, desc: 'Call in a Legendary loadout' },
   { id: 'redeploy', name: 'Redeploy Squadmate', price: 4000, desc: 'Buy back a fallen teammate' },
   { id: 'satchel', name: 'Armor Satchel', price: 2500, desc: 'Carry 12 plates, refill plates' },
-  { id: 'sensor', name: 'Pulse Sensor', price: 3000, desc: 'Press B: scan hostiles 45m' },
-  { id: 'token', name: 'Redeploy Token', price: 5000, desc: 'Auto-redeploy once after death' },
+  { id: 'sensor', name: 'Pulse Sensor', price: 2500, desc: 'Press N: scan hostiles 45m' },
+  { id: 'token', name: 'Redeploy Token', price: 4500, desc: 'Auto-redeploy once after death' },
   { id: 'bag', name: 'Bag Upgrade', price: 2500, desc: 'Next bag tier: more carry slots' },
-  { id: 'equipment', name: 'Equipment Pack', price: 1500, desc: '+2 frag, +2 stun, +2 smoke, +2 knives' },
+  { id: 'equipment', name: 'Equipment Pack', price: 1000, desc: '+2 frag, +2 stun, +2 smoke, +2 knives' },
 ];
 
 export const LOADOUTS = [

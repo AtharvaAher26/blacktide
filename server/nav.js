@@ -1,4 +1,6 @@
-// Grid A* over walkable ground, used by bots.
+// Recast-style navigation for bots: clearance field + costed grid A* +
+// funnel/string-pull smoothing. The game stays in Three.js; no navmesh
+// dependency or engine migration is needed for this heightfield/box world.
 import { HALF } from '../shared/map.js';
 
 const N = HALF * 2; // 1 m cells
@@ -25,6 +27,7 @@ export class Nav {
         }
       }
     }
+    this.buildClearance();
     this.g = new Float32Array(N * N);
     this.from = new Int32Array(N * N);
     this.seen = new Uint32Array(N * N);
@@ -33,6 +36,37 @@ export class Nav {
   }
 
   isBlocked(x, z) { return this.blocked[cellOf(z) * N + cellOf(x)] === 1; }
+
+  // Multi-source BFS distance (in cells, capped) from every blocked cell.
+  // A* uses it as a soft cost so bots prefer corridor centres and door
+  // middles instead of hugging walls, while narrow doors remain passable.
+  buildClearance() {
+    this.clearance = new Uint8Array(N * N);
+    const queue = new Int32Array(N * N);
+    let head = 0, tail = 0, blocked = 0;
+    for (let i = 0; i < N * N; i++) if (this.blocked[i]) { queue[tail++] = i; blocked++; }
+    while (head < tail) {
+      const cur = queue[head++], d = this.clearance[cur];
+      if (d >= 8) continue;
+      const x = cur % N, z = (cur / N) | 0;
+      for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const nx = x + dx, nz = z + dz;
+        if (nx < 0 || nz < 0 || nx >= N || nz >= N) continue;
+        const n = nz * N + nx;
+        if (this.blocked[n] || this.clearance[n]) continue;
+        this.clearance[n] = d + 1;
+        queue[tail++] = n;
+      }
+    }
+    let clearSum = 0, walkable = 0;
+    for (let i = 0; i < N * N; i++) if (!this.blocked[i]) { walkable++; clearSum += this.clearance[i] || 8; }
+    this.stats = { cells: N * N, blocked, walkable, walkablePct: walkable / (N * N), meanClearance: walkable ? clearSum / walkable : 0 };
+  }
+
+  clearanceAt(x, z) {
+    const i = cellOf(z) * N + cellOf(x);
+    return this.blocked[i] ? 0 : (this.clearance[i] || 8);
+  }
 
   // drivable cars are not part of the map; route round the places they are parked at
   blockParked(vehicles) {
@@ -45,6 +79,7 @@ export class Nav {
         }
       }
     }
+    this.buildClearance();
   }
 
   nearestFree(x, z) {
@@ -61,14 +96,35 @@ export class Nav {
     return cz * N + cx;
   }
 
-  lineFree(ax, az, bx, bz) {
+  lineFree(ax, az, bx, bz, radius = 0) {
     const d = Math.hypot(bx - ax, bz - az);
-    const n = Math.ceil(d / 0.45);
-    for (let i = 1; i <= n; i++) {
-      const t = i / n;
-      if (this.isBlocked(ax + (bx - ax) * t, az + (bz - az) * t)) return false;
+    const n = Math.max(1, Math.ceil(d / 0.4));
+    const px = d ? (-(bz - az) / d) * radius : 0;
+    const pz = d ? ((bx - ax) / d) * radius : 0;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      if (this.isBlocked(x, z)) return false;
+      // Optional swept-disc check for smoothing. A small radius keeps the
+      // funnel from clipping corners without closing 1 m doors.
+      if (radius && (this.isBlocked(x + px, z + pz) || this.isBlocked(x - px, z - pz))) return false;
     }
     return true;
+  }
+
+  // Funnel/string-pull: keep only the furthest visible waypoint, then drop
+  // collinear/near-duplicate points. This is the visible Recast benefit:
+  // fewer steering corrections and less wall scraping.
+  smooth(points) {
+    if (points.length < 3) return points;
+    const out = [points[0]];
+    let i = 0;
+    while (i < points.length - 1) {
+      let j = Math.min(points.length - 1, i + 40);
+      while (j > i + 1 && !this.lineFree(points[i][0], points[i][1], points[j][0], points[j][1], 0.16)) j--;
+      out.push(points[j]);
+      i = j;
+    }
+    return out.filter((p, k) => k === 0 || Math.hypot(p[0] - out[k - 1][0], p[1] - out[k - 1][1]) > 0.25);
   }
 
   path(ax, az, bx, bz, maxNodes = 7000) {
@@ -132,7 +188,9 @@ export class Nav {
           const n = nz * N + nx;
           if (this.blocked[n] || this.done[n] === gen) continue;
           if (dx && dz && (this.blocked[z * N + nx] || this.blocked[nz * N + x])) continue;
-          const ng = this.g[cur] + (dx && dz ? 1.414 : 1);
+          const clearance = this.clearance[n] || 8;
+          const wallCost = clearance <= 1 ? 0.42 : clearance === 2 ? 0.16 : clearance === 3 ? 0.05 : 0;
+          const ng = this.g[cur] + (dx && dz ? 1.414 : 1) + wallCost;
           if (this.seen[n] !== gen || ng < this.g[n]) {
             this.seen[n] = gen;
             this.g[n] = ng;
@@ -145,15 +203,12 @@ export class Nav {
     const cells = [];
     for (let c = best; c !== -1; c = this.from[c]) cells.push([center(c % N), center((c / N) | 0)]);
     cells.reverse();
-    // string-pull the raw cell path
-    const out = [];
-    let i = 0;
-    while (i < cells.length - 1) {
-      let j = Math.min(cells.length - 1, i + 24);
-      while (j > i + 1 && !this.lineFree(cells[i][0], cells[i][1], cells[j][0], cells[j][1])) j--;
-      out.push(cells[j]);
-      i = j;
-    }
+    if (!cells.length) return [[bx, bz]];
+    // Start from the bot's real position and finish at the real goal when
+    // those short links are clear; cell centres alone caused little hooks.
+    if (this.lineFree(ax, az, cells[0][0], cells[0][1], 0.12)) cells.unshift([ax, az]);
+    if (best === goal && this.lineFree(cells.at(-1)[0], cells.at(-1)[1], bx, bz, 0.12)) cells.push([bx, bz]);
+    const out = this.smooth(cells).slice(1); // caller steers to waypoints, not itself
     return out.length ? out : [[bx, bz]];
   }
 }
