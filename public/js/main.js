@@ -363,7 +363,8 @@ function openOverlay(name) {
   } else if (name === 'loadout') {
     hud.loadoutMenu(pickLoadout);
     hud.show('loadoutmenu', true);
-  } else if (name === 'map') hud.show('bigmap', true);
+  } else if (name === 'bag') { hud.bagMenu(G.me, (i) => send({ t: 'baguse', i }), (i) => send({ t: 'bagdrop', i })); hud.show('bagmenu', true); }
+  else if (name === 'map') hud.show('bigmap', true);
   else if (name === 'pause') hud.show('pause', true);
   else if (name === 'chat') {
     input.keys.clear();
@@ -378,7 +379,7 @@ function closeOverlay(silent) {
   const open = G.overlay;
   if (!open) return;
   G.overlay = null;
-  for (const id of ['buymenu', 'loadoutmenu', 'bigmap', 'pause']) hud.show(id, false);
+  for (const id of ['buymenu', 'loadoutmenu', 'bigmap', 'pause', 'bagmenu']) hud.show(id, false);
   if (open === 'chat') {
     $('chatinput').classList.add('hidden');
     $('chatinput').blur();
@@ -479,6 +480,7 @@ function onSnapshot(m) {
   syncWeapons(me);
   hud.squadList(m.squad, G.myId, local.body);
   if (G.overlay === 'buy') hud.buyMenu(me, m.squad, buy);
+  if (G.overlay === 'bag') hud.bagMenu(me, (i) => send({ t: 'baguse', i }), (i) => send({ t: 'bagdrop', i }));
 }
 
 function syncWeapons(me) {
@@ -774,7 +776,8 @@ function lootName(l) {
   if (l.type === 'streak') return STREAKS[l.extra];
   if (l.type === 'att') return ATTACHMENTS[l.extra]?.name ?? 'Attachment';
   if (l.type === 'equip') return { stun:'Stun grenade', smoke:'Smoke grenade', knife:'Throwing knife' }[l.extra] ?? 'Equipment';
-  return { plates: 'Armor plates', nade: 'Frag', revive: 'Self-revive', mask: 'Gas mask', satchel:'Armor Satchel', sensor:'Pulse Sensor', token:'Redeploy Token' }[l.type] ?? 'Loot';
+  if (l.type === 'bag') return `Lv${l.extra} Bag`;
+  return { plates: 'Armor plates', nade: 'Frag', revive: 'Self-revive', med: 'Medkit', mask: 'Gas mask', satchel:'Armor Satchel', sensor:'Pulse Sensor', token:'Redeploy Token' }[l.type] ?? 'Loot';
 }
 
 function ping() {
@@ -866,7 +869,7 @@ function interact(it) {
 function handleKeys() {
   const me = G.me, t = now();
   if (G.overlay) {
-    const close = (input.hit('Escape') && t - G.overlayAt > 0.25) || (G.overlay === 'map' && (input.hit('KeyM') || input.hit('Tab'))) || ((G.overlay === 'buy' || G.overlay === 'loadout') && input.hit('KeyF'));
+    const close = (input.hit('Escape') && t - G.overlayAt > 0.25) || (G.overlay === 'map' && input.hit('KeyM')) || (G.overlay === 'bag' && (input.hit('Tab') || input.hit('KeyB'))) || ((G.overlay === 'buy' || G.overlay === 'loadout') && input.hit('KeyF'));
     if (close) closeOverlay();
     else if (G.overlay === 'buy') {
       const grid = $('buymenu').querySelectorAll('.item');
@@ -878,7 +881,8 @@ function handleKeys() {
     return;
   }
   if (input.hit('Escape') && !input.locked) { openOverlay('pause'); return; }
-  if (input.hit('KeyM') || input.hit('Tab')) { openOverlay('map'); return; }
+  if (input.hit('Tab') || input.hit('KeyB')) { openOverlay('bag'); return; }
+  if (input.hit('KeyM')) { openOverlay('map'); return; }
   if (input.hit('Enter')) { openOverlay('chat'); return; }
   if (local.state === ST.PLANE && input.hit('Space') && !G.dead) send({ t: 'jump' });
   if (G.dead) {
@@ -938,7 +942,7 @@ function handleKeys() {
   }
   for (const [code, kind, count] of [['KeyH','stun',me.stuns],['KeyJ','smoke',me.smokes]]) if (input.hit(code) && count > 0 && t > gun.switchUntil) { camera.getWorldDirection(fwd); send({ t:'equip', kind, d:[r3(fwd.x),r3(fwd.y),r3(fwd.z)] }); vm.throwGrenade(); gun.switchUntil = t + 0.55; }
   if (input.hit('KeyT') && me.knives > 0 && t > gun.switchUntil) { camera.getWorldDirection(fwd); send({ t:'knife', d:[r3(fwd.x),r3(fwd.y),r3(fwd.z)] }); vm.melee(); gun.switchUntil = t + 0.45; }
-  if (input.hit('KeyB') && me.sensor) send({ t:'sensor' });
+  if (input.hit('KeyN') && me.sensor) send({ t:'sensor' });
   if (input.hit('KeyI')) vm.inspect();
   if (input.hit('KeyV') && t > gun.meleeUntil) {
     send({ t: 'melee' });
@@ -1300,7 +1304,7 @@ function gameFrame(dt, t) {
       ads: !G.overlay && !G.targeting && input.down('Mouse2') && me.plate === 0,
       weapon: gun.id,
       plating: me.plate > 0,
-      busy: t < gun.noSprintUntil, perk: me.perk, stunned: me.stunned > 0,
+      busy: t < gun.noSprintUntil, perk: me.perk, stunned: me.stunned > 0, bagSpeed: 1 - 0.07 * Math.min(1, (me.bagUsed ?? 0) / Math.max(1, me.bagCap ?? 8)),
       bounds: g ? [g.cx - 13.5, g.cx + 13.5, g.cz - 9.5, g.cz + 9.5] : null,
     }));
     if (!g) cars.collide(local.body);

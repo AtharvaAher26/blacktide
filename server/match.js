@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   ST, FL, PLAYER, RARITY, WEAPONS, AMMO_TYPES, AMMO_MAX, AMMO_PACK, SHOP, LOADOUTS, ZONE_PHASES, ZONE_START_R,
-  MODES, DIFFICULTY, LOBBY_SIZE, SNAP_RATE, VARIANTS, ATTACHMENTS, PERKS,
+  MODES, DIFFICULTY, LOBBY_SIZE, SNAP_RATE, VARIANTS, ATTACHMENTS, PERKS, BAGS, BAG_STACK,
 } from '../shared/config.js';
 import { generateMap } from '../shared/map.js';
 import { World, hitActor, stepNade } from '../shared/physics.js';
@@ -348,7 +348,7 @@ export class Match {
       h: PLAYER.standH, r: PLAYER.radius, onGround: false, state: ST.PLANE, flags: 0,
       health: PLAYER.maxHealth, armor: 50, plates: 2, cash: 0,
       weapons: [pistol, null], cur: 0, res: { light: 60, rifle: 0, shell: 0, sniper: 0 },
-      nades: 1, stuns: 1, smokes: 1, knives: 2, streak: null, streaks: [], perk: null, satchel: false, sensor: false, sensorAt: 0, token: false, stunnedUntil: 0, selfRevive: false, mask: 0, kills: 0, damage: 0,
+      bagTier: 1, bag: [], nades: 1, stuns: 1, smokes: 1, knives: 2, streak: null, streaks: [], perk: null, satchel: false, sensor: false, sensorAt: 0, token: false, stunnedUntil: 0, selfRevive: false, mask: 0, kills: 0, damage: 0,
       reloadT: 0, plateT: 0, nextShot: 0, fireUntil: 0, lastDamage: -99, lastHurtBy: null,
       downHp: 0, downedBy: null, reviveP: 0, reviver: null, selfReviving: false,
       gulagUsed: false, gulag: null, gulagAt: 0, history: [], tpSeq: 0, lastMoveT: 0, budget: 8, diedAt: 0,
@@ -446,6 +446,8 @@ export class Match {
 
   spawnRandomLoot(x, y, z, silent, initial, tier) {
     const hot = tier === 'hot' || Math.hypot(x - 10, z - 5) < 80; // downtown = best loot
+    if (this.rand() < (hot ? 0.05 : 0.025)) { this.addLoot({ type: 'bag', n: hot && this.rand() < 0.45 ? 3 : 2, x, y, z }, silent); return; }
+    if (this.rand() < 0.045) { this.addLoot({ type: 'med', n: 1, x, y, z }, silent); return; }
     if (this.rand() < (hot ? 0.16 : 0.07)) { const ids = Object.keys(ATTACHMENTS); this.addLoot({ type: 'att', att: ids[Math.floor(this.rand() * ids.length)], x, y, z }, silent); return; }
     const r = this.rand();
     if (r < 0.36) this.addLoot({ type: 'w', x, y, z, ...this.rollWeapon(hot ? 0.22 : 0) }, silent);
@@ -488,7 +490,56 @@ export class Match {
     else if (r < 0.22) items.push({ type: 'mask' });
     else if (r < 0.30) items.push({ type: 'nade' });
     else if (r < 0.36) items.push({ type: ['satchel','sensor','token'][Math.floor(this.rand()*3)] });
+    else if (r < 0.44) items.push({ type: 'bag', n: this.rand() < 0.35 ? 3 : 2 });
+    else if (r < 0.52) items.push({ type: 'med', n: 1 });
     this.scatter(cr.x, cr.y, cr.z, items);
+  }
+
+  bagCap(a) { return BAGS[a.bagTier ?? 1]?.cap ?? 8; }
+  bagUsed(a) { return (a.bag ?? []).length; }
+  bagSpeed(a) { return 1 - 0.07 * Math.min(1, this.bagUsed(a) / Math.max(1, this.bagCap(a))); }
+  bagAdd(a, item) {
+    a.bag ??= [];
+    const max = BAG_STACK[item.kind] ?? 1;
+    let left = item.n ?? 1;
+    for (const s of a.bag) if (s.kind === item.kind && s.sub === item.sub && s.n < max) { const take = Math.min(max - s.n, left); s.n += take; left -= take; if (!left) return true; }
+    while (left > 0) {
+      if (a.bag.length >= this.bagCap(a)) return false;
+      const take = Math.min(max, left); a.bag.push({ kind: item.kind, sub: item.sub ?? null, n: take }); left -= take;
+    }
+    return true;
+  }
+  bagTake(a, kind, sub, want) {
+    let got = 0;
+    for (let i = (a.bag?.length ?? 0) - 1; i >= 0 && got < want; i--) {
+      const s = a.bag[i]; if (s.kind !== kind || (sub !== undefined && s.sub !== sub)) continue;
+      const take = Math.min(s.n, want - got); s.n -= take; got += take; if (s.n <= 0) a.bag.splice(i, 1);
+    }
+    return got;
+  }
+  useBagItem(a, i) {
+    const s = a.bag?.[i]; if (!s || a.state !== ST.GROUND) return false;
+    if (s.kind === 'med') { if (a.health >= PLAYER.maxHealth) return false; a.health = Math.min(PLAYER.maxHealth, a.health + 75); }
+    else if (s.kind === 'plates') { const cap = a.satchel || a.perk === 'fieldmedic' ? 12 : PLAYER.maxPlates; if (a.plates >= cap) return false; const take = Math.min(s.n, cap - a.plates); a.plates += take; s.n -= take; if (s.n > 0) { this.notify(a, `Moved ${take} plates from bag`, 'good'); return true; } }
+    else if (s.kind === 'ammo') { if (a.res[s.sub] >= AMMO_MAX[s.sub]) return false; const take = Math.min(s.n, AMMO_MAX[s.sub] - a.res[s.sub]); a.res[s.sub] += take; s.n -= take; if (s.n > 0) { this.notify(a, `Moved ${take} ${s.sub} ammo from bag`, 'good'); return true; } }
+    else if (s.kind === 'equip') { const key = { frag: 'nades', stun: 'stuns', smoke: 'smokes', knife: 'knives' }[s.sub]; const cap = s.sub === 'knife' ? 4 : 3; if (!key || a[key] >= cap) return false; a[key]++; }
+    else if (s.kind === 'att') { const w = a.weapons[a.cur]; if (!w) return false; w.att ??= []; if (w.att.includes(s.sub)) return false; w.att.push(s.sub); }
+    else return false;
+    a.bag.splice(i, 1); this.notify(a, 'Used item from bag', 'good'); return true;
+  }
+  dropBagItem(a, i) {
+    const s = a.bag?.[i]; if (!s || a.state !== ST.GROUND) return false;
+    const loot = s.kind === 'plates' ? { type: 'plates', n: s.n } : s.kind === 'med' ? { type: 'med', n: s.n } : s.kind === 'ammo' ? { type: 'ammo', at: s.sub, n: s.n } : s.kind === 'att' ? { type: 'att', att: s.sub } : s.sub === 'frag' ? { type: 'nade' } : { type: 'equip', eq: s.sub };
+    a.bag.splice(i, 1);
+    this.addLoot({ ...loot, x: a.x + Math.sin(a.yaw) * -1.2, y: a.y + 0.05, z: a.z + Math.cos(a.yaw) * -1.2 });
+    return true;
+  }
+  botBagUse(a) {
+    if (!a.bag?.length) return;
+    if (a.health < 75) { const i = a.bag.findIndex((s) => s.kind === 'med'); if (i >= 0) this.useBagItem(a, i); }
+    if (a.plates < 2) { const i = a.bag.findIndex((s) => s.kind === 'plates'); if (i >= 0) this.useBagItem(a, i); }
+    const w = a.weapons[a.cur];
+    if (w && a.res[WEAPONS[w.id].ammo] < WEAPONS[w.id].mag) { const i = a.bag.findIndex((s) => s.kind === 'ammo' && s.sub === WEAPONS[w.id].ammo); if (i >= 0) this.useBagItem(a, i); }
   }
 
   pickup(a, l, manual) {
@@ -496,30 +547,52 @@ export class Match {
     let label = '';
     switch (l.type) {
       case 'cash': a.cash += l.n; label = `+$${l.n}`; break;
-      case 'plates':
-        const cap = a.satchel || a.perk === 'fieldmedic' ? 12 : PLAYER.maxPlates; if (a.plates >= cap) return false;
-        a.plates = Math.min(cap, a.plates + l.n); label = `+${l.n} Armor Plate${l.n > 1 ? 's' : ''}`; break;
-      case 'ammo':
-        if (a.res[l.at] >= AMMO_MAX[l.at]) return false;
-        a.res[l.at] = Math.min(AMMO_MAX[l.at], a.res[l.at] + AMMO_PACK[l.at]); label = `+${AMMO_PACK[l.at]} ${l.at.toUpperCase()} ammo`; break;
+      case 'bag': {
+        const tier = Math.min(3, Math.max(1, l.n ?? 2));
+        if (tier <= (a.bagTier ?? 1) && !manual) return false;
+        if (tier === (a.bagTier ?? 1)) return false;
+        const old = a.bagTier ?? 1; a.bagTier = tier;
+        if (old > 1) this.addLoot({ type: 'bag', n: old, x: a.x, y: a.y + 0.05, z: a.z });
+        label = `${BAGS[tier].name} Lv${tier} · ${BAGS[tier].cap} slots [Tab]`; break;
+      }
+      case 'med':
+        if (this.bagAdd(a, { kind: 'med', n: l.n ?? 1 })) label = `Medkit in bag (${this.bagUsed(a)}/${this.bagCap(a)})`;
+        else return false;
+        break;
+      case 'plates': {
+        const cap = a.satchel || a.perk === 'fieldmedic' ? 12 : PLAYER.maxPlates;
+        const take = Math.max(0, Math.min(l.n, cap - a.plates)); a.plates += take;
+        const left = l.n - take;
+        if (left > 0 && !this.bagAdd(a, { kind: 'plates', n: left })) { a.plates -= take; return false; }
+        label = left ? `+${take} plates, ${left} in bag` : `+${l.n} Armor Plate${l.n > 1 ? 's' : ''}`; break;
+      }
+      case 'ammo': {
+        const pack = l.n ?? AMMO_PACK[l.at];
+        const take = Math.max(0, Math.min(pack, AMMO_MAX[l.at] - a.res[l.at])); a.res[l.at] += take;
+        const left = pack - take;
+        if (left > 0 && !this.bagAdd(a, { kind: 'ammo', sub: l.at, n: left })) { a.res[l.at] -= take; return false; }
+        label = left ? `+${take} ammo, ${left} in bag` : `+${pack} ${l.at.toUpperCase()} ammo`; break;
+      }
       case 'att': {
         const w = a.weapons[a.cur];
-        if (!w) return false;
-        w.att ??= [];
-        if (w.att.includes(l.att)) return false;
-        w.att.push(l.att); label = `${ATTACHMENTS[l.att].name} attached`;
+        if (w) { w.att ??= []; if (!w.att.includes(l.att)) { w.att.push(l.att); label = `${ATTACHMENTS[l.att].name} attached`; break; } }
+        if (!this.bagAdd(a, { kind: 'att', sub: l.att, n: 1 })) return false;
+        label = `${ATTACHMENTS[l.att].name} in bag`;
         break;
       }
       case 'nade':
-        if (a.nades >= 3) return false;
-        a.nades++; label = '+1 Frag'; break;
+        if (a.nades < 3) { a.nades++; label = '+1 Frag'; }
+        else if (this.bagAdd(a, { kind: 'equip', sub: 'frag', n: 1 })) label = 'Frag in bag';
+        else return false;
+        break;
       case 'equip':
-        if (l.eq === 'stun') { if (a.stuns >= 3) return false; a.stuns++; label = '+1 Stun'; }
-        else if (l.eq === 'smoke') { if (a.smokes >= 3) return false; a.smokes++; label = '+1 Smoke'; }
-        else { if (a.knives >= 4) return false; a.knives++; label = '+1 Throwing Knife'; }
+        const key = { stun: 'stuns', smoke: 'smokes', knife: 'knives' }[l.eq]; const cap = l.eq === 'knife' ? 4 : 3;
+        if (a[key] < cap) { a[key]++; label = `+1 ${l.eq}`; }
+        else if (this.bagAdd(a, { kind: 'equip', sub: l.eq, n: 1 })) label = `${l.eq} in bag`;
+        else return false;
         break;
       case 'satchel': if (a.satchel) return false; a.satchel = true; a.plates = Math.min(12, a.plates + 4); label = 'Armor Satchel'; break;
-      case 'sensor': if (a.sensor) return false; a.sensor = true; label = 'Pulse Sensor [B]'; break;
+      case 'sensor': if (a.sensor) return false; a.sensor = true; label = 'Pulse Sensor [N]'; break;
       case 'token': if (a.token) return false; a.token = true; label = 'Redeploy Token'; break;
       case 'revive':
         if (a.selfRevive) return false;
@@ -562,10 +635,12 @@ export class Match {
     for (const s of a.streaks ?? []) items.push({ type: 'streak', s });
     if (a.sensor) items.push({ type: 'sensor' }); if (a.satchel) items.push({ type: 'satchel' });
     if (a.selfRevive) items.push({ type: 'revive' });
+    if ((a.bagTier ?? 1) > 1) items.push({ type: 'bag', n: a.bagTier });
+    for (const s of a.bag ?? []) items.push(s.kind === 'plates' ? { type: 'plates', n: s.n } : s.kind === 'med' ? { type: 'med', n: s.n } : s.kind === 'ammo' ? { type: 'ammo', at: s.sub, n: s.n } : s.kind === 'att' ? { type: 'att', att: s.sub } : s.sub === 'frag' ? { type: 'nade' } : { type: 'equip', eq: s.sub });
     a.cash = 0;
     a.plates = 0;
     a.streak = null; a.streaks = []; a.sensor = false; a.satchel = false;
-    a.selfRevive = false;
+    a.selfRevive = false; a.bag = []; a.bagTier = 1;
     a.weapons = [{ id: 'pistol', rarity: 0, ammo: WEAPONS.pistol.mag }, null];
     a.cur = 0;
     if (items.length) this.scatter(a.x, a.y, a.z, items);
@@ -1003,6 +1078,8 @@ export class Match {
       case 'knife': this.onKnife(a, m); break;
       case 'finisher': this.finisher(a, m); break;
       case 'sensor': this.onSensor(a); break;
+      case 'baguse': this.useBagItem(a, m.i | 0); break;
+      case 'bagdrop': this.dropBagItem(a, m.i | 0); break;
       case 'order': this.onOrder(a, m); break;
       case 'streakCycle': if (a.streaks?.length > 1) { a.streaks.push(a.streaks.shift()); a.streak = a.streaks[0]; this.notify(a, `Killstreak: ${a.streak}`, 'good'); } break;
       case 'car': this.onCar(a, m); break;
@@ -1152,6 +1229,7 @@ export class Match {
         a.plates = Math.min(cap, a.plates + 5);
         break;
       }
+      case 'bag': if ((a.bagTier ?? 1) >= 3) return this.notify(a, 'Titan Bag already owned', 'warn'); a.bagTier = (a.bagTier ?? 1) + 1; break;
       case 'satchel': if (a.satchel) return this.notify(a, 'Satchel already owned', 'warn'); a.satchel = true; a.plates = Math.min(12, a.plates + 5); break;
       case 'sensor': if (a.sensor) return this.notify(a, 'Sensor already owned', 'warn'); a.sensor = true; break;
       case 'token': if (a.token) return this.notify(a, 'Token already owned', 'warn'); a.token = true; break;
@@ -1704,6 +1782,7 @@ export class Match {
   }
 
   autoPickup() {
+    for (const a of this.actors) if (a.bot && a.state === ST.GROUND) this.botBagUse(a);
     for (const a of this.actors) {
       if (a.state !== ST.GROUND || a.gulag || a.car) continue;
       for (const l of this.lootNear(a.x, a.z, 1.35)) {
@@ -1826,7 +1905,7 @@ export class Match {
       const me = {
         st: a.state, hp: Math.ceil(a.health), ar: Math.ceil(a.armor), pl: a.plates, cash: a.cash,
         w: a.weapons.map((w) => (w ? [w.id, w.rarity, w.ammo, w.att ?? []] : null)), cur: a.cur,
-        res: AMMO_TYPES.map((t) => a.res[t]), nades: a.nades, stuns:a.stuns, smokes:a.smokes, knives:a.knives, streak: a.streak, streaks:a.streaks ?? [], perk:a.perk, satchel:a.satchel?1:0, sensor:a.sensor?1:0, token:a.token?1:0, stunned:Math.max(0,r2((a.stunnedUntil??0)-this.time)), sr: a.selfRevive ? 1 : 0, mask: r2(a.mask),
+        res: AMMO_TYPES.map((t) => a.res[t]), nades: a.nades, stuns:a.stuns, smokes:a.smokes, knives:a.knives, streak: a.streak, streaks:a.streaks ?? [], perk:a.perk, satchel:a.satchel?1:0, sensor:a.sensor?1:0, token:a.token?1:0, stunned:Math.max(0,r2((a.stunnedUntil??0)-this.time)), sr: a.selfRevive ? 1 : 0, mask: r2(a.mask), bagTier: a.bagTier ?? 1, bag: a.bag ?? [], bagCap: this.bagCap(a), bagUsed: this.bagUsed(a),
         kills: a.kills, dmg: Math.round(a.damage), reload: r2(Math.max(0, a.reloadT)), plate: r2(Math.max(0, a.plateT)),
         downHp: Math.ceil(a.downHp), rev: r2(a.reviveP), revBy: a.reviver?.name, seq: a.tpSeq,
         car: a.car ? [a.car.id, a.seat] : null,

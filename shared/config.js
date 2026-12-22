@@ -5,6 +5,8 @@ export const SNAP_RATE = 20;
 export const LOBBY_SIZE = 100; // total match capacity: human players + bots filling empty slots
 export const MODES = { solo: 1, duos: 2, quads: 4 };
 export const VARIANTS = { br: { size: 100 }, night: { size: 100 }, fast: { size: 24 }, tdm: { size: 32 }, arena: { size: 8 } };
+export const BAGS = [null, { name: 'Scout Bag', cap: 8 }, { name: 'Raider Bag', cap: 14 }, { name: 'Titan Bag', cap: 20 }];
+export const BAG_STACK = { plates: 5, med: 3, ammo: 300, equip: 3, att: 1 };
 export const ATTACHMENTS = {
   scope: { name: '3x Scope', zoom: 1.9, spread: 0.75 },
   grip: { name: 'Angled Grip', spread: 0.72, recoil: 0.7 },
@@ -66,6 +68,7 @@ export const SHOP = [
   { id: 'satchel', name: 'Armor Satchel', price: 2500, desc: 'Carry 12 plates, refill plates' },
   { id: 'sensor', name: 'Pulse Sensor', price: 3000, desc: 'Press B: scan hostiles 45m' },
   { id: 'token', name: 'Redeploy Token', price: 5000, desc: 'Auto-redeploy once after death' },
+  { id: 'bag', name: 'Bag Upgrade', price: 2500, desc: 'Next bag tier: more carry slots' },
   { id: 'equipment', name: 'Equipment Pack', price: 1500, desc: '+2 frag, +2 stun, +2 smoke, +2 knives' },
 ];
 

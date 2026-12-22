@@ -255,7 +255,7 @@ function decide(match, a) {
       if (d < bd) { bd = d; best = { x, z, ref, key, b, via: upper ? viaUp(b, y) : [] }; }
     };
     for (const l of match.lootNear(a.x, a.z, 60)) {
-      const useful = (l.type === 'w' && value(l) > worst + 0.4) || (l.type === 'plates' && a.plates < 2);
+      const useful = (l.type === 'w' && value(l) > worst + 0.4) || (l.type === 'plates' && a.plates < 2) || (l.type === 'bag' && (l.n ?? 2) > (a.bagTier ?? 1)) || l.type === 'med';
       if (useful) consider(l.x, l.y, l.z, { loot: l.id }, `loot:${l.id}`);
     }
     for (const cr of match.crates) {
@@ -390,6 +390,7 @@ function aimAndFire(match, a, t, dist, dt) {
 }
 
 function follow(match, a, dt, speed) {
+  speed *= match.bagSpeed ? match.bagSpeed(a) : 1;
   const ai = a.ai;
   if (!ai.goal) return false;
   // stair / landing waypoints first (goal.via), then the goal itself

@@ -110,6 +110,14 @@ kbd { font: inherit; font-size: 10.5px; border: 1px solid rgba(255,255,255,0.28)
 #hpbar span { position: absolute; right: 6px; top: -1px; font-size: 12px; color: #fff; mix-blend-mode: difference; text-shadow: none; }
 #inv { display: flex; gap: 14px; margin-top: 5px; font-size: 13px; justify-content: center; letter-spacing: 1px; }
 
+#hotbar { position: absolute; right: 18px; bottom: 176px; display: flex; gap: 6px; }
+.hslot { width: 86px; height: 76px; background: linear-gradient(180deg, color-mix(in srgb, var(--rc) 42%, rgba(8,12,16,.88)), rgba(8,12,16,.88)); border: 2px solid rgba(255,255,255,.28); border-bottom: 5px solid var(--rc); border-radius: 8px; padding: 4px 6px; position: relative; text-align: center; overflow: hidden; }
+.hslot.sel { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.35), 0 6px 18px rgba(0,0,0,.45); transform: translateY(-5px); }
+.hslot b { position: absolute; left: 5px; top: 3px; font-size: 10px; background: rgba(0,0,0,.55); padding: 1px 5px; border-radius: 3px; }
+.hslot i { display: block; font-style: normal; font-size: 24px; line-height: 30px; margin-top: 8px; }
+.hslot span { display: block; font-size: 10px; font-weight: 700; letter-spacing: .4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hslot em { display: block; font-style: normal; font-size: 11px; opacity: .9; }
+.bagitem .row button { padding: 6px 12px; }
 #weapon { position: absolute; right: 18px; bottom: 16px; text-align: right; min-width: 210px; }
 #cash { color: var(--good); font-size: 24px; font-weight: 700; }
 #streak { font-size: 13px; letter-spacing: 2px; color: var(--acc); min-height: 17px; margin-bottom: 6px; }
@@ -199,6 +207,7 @@ kbd { font: inherit; font-size: 10.5px; border: 1px solid rgba(255,255,255,0.28)
   #squad { bottom: 176px; width: 168px; transform: scale(0.9); transform-origin: bottom left; }
   #vitals { bottom: 158px; width: min(300px, 44vw); }
   #weapon { bottom: 196px; right: 12px; min-width: 150px; }
+  #hotbar { bottom: 360px; right: 8px; gap: 4px; } .hslot { width: 58px; height: 56px; } .hslot i { font-size: 17px; line-height: 20px; margin-top: 5px; } .hslot span { font-size: 8px; } .hslot em { font-size: 9px; }
   #ammo b { font-size: 38px; }
   #chatlog { display: none; }
   #notes { bottom: 210px; }
@@ -234,6 +243,7 @@ body.bt-touch #lockhint { display: none !important; }
 .t-knife { right: 248px; bottom: 124px; width: 52px; height: 52px; font-size: 9px; }
 .t-stun { right: 112px; bottom: 272px; width: 48px; height: 48px; font-size: 9px; }
 .t-smoke { right: 180px; bottom: 272px; width: 48px; height: 48px; font-size: 8px; }
+.t-bag { right: 14px; top: 292px; width: 48px; height: 48px; font-size: 10px; border-color: var(--acc); }
 @media (max-height: 480px) {
   #joy { width: 112px; height: 112px; }
   .t-fire { width: 80px; height: 80px; }

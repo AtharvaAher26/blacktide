@@ -64,9 +64,9 @@
         <kbd>3</kbd><span>Killstreak · Shift+3 cycle</span><kbd>4</kbd><span>Armor plate</span>
         <kbd>Q / E</kbd><span>Lean peek</span><kbd>G H J T</kbd><span>Frag / Stun / Smoke / Knife</span>
         <kbd>V</kbd><span>Melee</span><kbd>I</kbd><span>Inspect weapon</span>
-        <kbd>B</kbd><span>Pulse sensor</span><kbd>U</kbd><span>Squad leader order</span>
+        <kbd>TAB / B</kbd><span>Bag inventory</span><kbd>N</kbd><span>Pulse sensor</span><kbd>U</kbd><span>Squad leader order</span>
         <kbd>5–0</kbd><span>Squad quick chat</span><kbd>[ ]</kbd><span>Spectate member</span>
-        <kbd>Z / MMB</kbd><span>Ping</span><kbd>M / TAB</kbd><span>Tactical map</span>
+        <kbd>Z / MMB</kbd><span>Ping</span><kbd>M</kbd><span>Tactical map</span>
         <kbd>ENTER</kbd><span>Chat</span><kbd>ESC</kbd><span>Pause</span>
         <kbd>W A S D</kbd><span>Drive a car</span><kbd>SPACE</kbd><span>Handbrake</span>
       </div>
@@ -117,6 +117,7 @@
     <div id="hpbar"><i></i><span></span></div>
     <div id="inv"></div>
   </div>
+  <div id="hotbar" aria-label="Weapons and items"></div>
   <div id="weapon">
     <div id="cash"></div>
     <div id="streak"></div>
@@ -160,10 +161,12 @@
     <button type="button" class="tbtn t-knife" data-code="KeyT" aria-label="Throwing knife">KNIFE</button>
     <button type="button" class="tbtn t-stun" data-code="KeyH" aria-label="Stun">STUN</button>
     <button type="button" class="tbtn t-smoke" data-code="KeyJ" aria-label="Smoke">SMOKE</button>
+    <button type="button" class="tbtn t-bag" data-code="KeyB" aria-label="Bag inventory">BAG</button>
   </div>
 </div>
 
-<div id="bigmap" class="overlay hidden"><canvas></canvas><div class="hint">M / TAB to close · click to ping</div></div>
+<div id="bagmenu" class="overlay hidden"><div class="panel"><h2 id="bagtitle">BAG</h2><div class="cashline" id="bagcap"></div><div class="grid" id="baggrid"></div><div class="hint">Click USE or DROP · Tab / B / Esc to close · heavier bag = slightly slower</div></div></div>
+<div id="bigmap" class="overlay hidden"><canvas></canvas><div class="hint">M to close · click to ping</div></div>
 <div id="buymenu" class="overlay hidden"><div class="panel"><h2>BUY STATION</h2><div class="cashline"></div><div class="grid"></div><div class="hint">Click an item or press its number · F to close</div></div></div>
 <div id="loadoutmenu" class="overlay hidden"><div class="panel"><h2>LOADOUT DROP</h2><div class="grid"></div><div class="hint">Click or press 1–4 · F to close</div></div></div>
 <div id="death" class="hidden"><h2></h2><p></p><div class="row"><button id="specnext">NEXT VIEW</button><button id="quit1">LEAVE MATCH</button></div></div>

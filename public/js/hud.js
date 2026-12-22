@@ -1,6 +1,6 @@
 // DOM heads-up display, minimap, compass, tactical map and in-game menus.
 import * as THREE from 'three';
-import { ST, PLAYER, WEAPONS, RARITY, STREAKS, SHOP, LOADOUTS, AMMO_TYPES, PERKS } from '../../shared/config.js';
+import { ST, PLAYER, WEAPONS, RARITY, STREAKS, SHOP, LOADOUTS, AMMO_TYPES, PERKS, BAGS, ATTACHMENTS } from '../../shared/config.js';
 import { HALF } from '../../shared/map.js';
 
 const $ = (id) => document.getElementById(id);
@@ -98,7 +98,7 @@ export class HUD {
     document.querySelectorAll('#armorbar b').forEach((b, i) => {
       b.style.width = Math.max(0, Math.min(1, (me.ar - i * 50) / 50)) * 100 + '%';
     });
-    this.set('inv', `<span>▰ ${me.pl} PLATES [4]${me.satchel ? ' SATCHEL' : ''}</span>${me.perk ? `<span style="color:#5fe0c8">◆ ${PERKS[me.perk]?.name ?? me.perk}</span>` : ''}${me.sr ? '<span style="color:#6fe37a">✚ SELF-REVIVE</span>' : ''}${me.token ? '<span style="color:#f4c13d">◉ REDEPLOY TOKEN</span>' : ''}${me.sensor ? '<span>[B] PULSE</span>' : ''}${me.mask > 0 ? `<span style="color:#f4c13d">◒ MASK ${Math.ceil(me.mask)}s</span>` : ''}${me.stunned > 0 ? '<span style="color:#ff5a48">STUNNED</span>' : ''}`, 'innerHTML');
+    this.set('inv', `<span>▰ ${me.pl} PLATES [4]${me.satchel ? ' SATCHEL' : ''}</span>${me.perk ? `<span style="color:#5fe0c8">◆ ${PERKS[me.perk]?.name ?? me.perk}</span>` : ''}${me.sr ? '<span style="color:#6fe37a">✚ SELF-REVIVE</span>' : ''}${me.token ? '<span style="color:#f4c13d">◉ REDEPLOY TOKEN</span>' : ''}${me.sensor ? '<span>[N] PULSE</span>' : ''}<span>🎒 ${BAGS[me.bagTier ?? 1]?.name ?? 'Bag'} Lv${me.bagTier ?? 1} ${me.bagUsed ?? 0}/${me.bagCap ?? 8} [Tab]</span>${me.mask > 0 ? `<span style="color:#f4c13d">◒ MASK ${Math.ceil(me.mask)}s</span>` : ''}${me.stunned > 0 ? '<span style="color:#ff5a48">STUNNED</span>' : ''}`, 'innerHTML');
     this.set('cash', '$' + me.cash.toLocaleString('en-US'));
     this.set('streak', me.streaks?.length ? `[3] ${me.streaks.map((s,i)=>`${i===0?'▶':''}${STREAKS[s].toUpperCase()}`).join(' · ')}${me.streaks.length>1?' [Shift+3]':''}` : me.streak ? `[3] ${STREAKS[me.streak].toUpperCase()}` : '');
     const cur = me.w[me.cur];
@@ -115,6 +115,36 @@ export class HUD {
     this.set('walt', other ? `[${2 - me.cur}] ${WEAPONS[other[0]].name}` : '');
     this.set('nades', `FRAG ${me.nades} [G] · STUN ${me.stuns ?? 0} [H] · SMOKE ${me.smokes ?? 0} [J] · KNIFE ${me.knives ?? 0} [T]`);
     this.set('kills', String(me.kills));
+    this.hotbar(me, weapon);
+  }
+
+  hotbar(me, weapon) {
+    const slot = (icon, name, sub, color, sel, key) => `<div class="hslot${sel ? ' sel' : ''}" style="--rc:${color}"><b>${key}</b><i>${icon}</i><span>${name}</span><em>${sub}</em></div>`;
+    const wslot = (i) => { const w = me.w[i]; if (!w) return slot('—', 'EMPTY', '', '#5a646c', me.cur === i, i + 1);
+      const def = WEAPONS[w[0]]; const ammo = i === me.cur ? weapon.ammo : w[2];
+      return slot({ pistol: '🔫', smg: '▬▬', ar: '▬▬▬', lmg: '▬▬▬▬', shotgun: '▬▬', sniper: '◎' }[w[0]] ?? '▬', def.name, `${ammo} / ${me.res[AMMO_TYPES.indexOf(def.ammo)]}`, RARITY[w[1]].color, me.cur === i, i + 1); };
+    const meds = (me.bag ?? []).filter((s) => s.kind === 'med').reduce((n, s) => n + s.n, 0);
+    const html = wslot(0) + wslot(1)
+      + slot('▰', 'PLATES', `${me.pl} [4]`, '#4aa9ff', false, '4')
+      + slot('✚', 'MEDKIT', `${meds} in bag`, '#6fe37a', false, '✚')
+      + slot('🎒', `${BAGS[me.bagTier ?? 1]?.name ?? 'BAG'}`, `${me.bagUsed ?? 0}/${me.bagCap ?? 8} slots`, '#f4c13d', false, 'B');
+    this.set('hotbar', html, 'innerHTML');
+  }
+
+  bagMenu(me, onUse, onDrop) {
+    $('bagtitle').textContent = `🎒 ${BAGS[me.bagTier ?? 1]?.name ?? 'Bag'} · Lv${me.bagTier ?? 1}`;
+    $('bagcap').textContent = `${me.bagUsed ?? 0}/${me.bagCap ?? 8} slots · $${me.cash.toLocaleString('en-US')} · plates ${me.pl} · frag ${me.nades} stun ${me.stuns} smoke ${me.smokes} knife ${me.knives}`;
+    const grid = $('baggrid'); grid.innerHTML = '';
+    const label = (s) => s.kind === 'ammo' ? `${s.sub.toUpperCase()} ammo x${s.n}` : s.kind === 'plates' ? `Armor plates x${s.n}` : s.kind === 'med' ? `Medkit x${s.n} (+75 HP)` : s.kind === 'att' ? ATTACHMENTS[s.sub]?.name ?? s.sub : `${s.sub} x${s.n}`;
+    if (!(me.bag ?? []).length) grid.innerHTML = '<div class="item no"><b>Bag is empty</b><small>Loot overflow ammo, plates, medkits, attachments and equipment goes here.</small></div>';
+    (me.bag ?? []).forEach((s, i) => {
+      const d = document.createElement('div'); d.className = 'item bagitem';
+      d.innerHTML = `<b>${esc(label(s))}</b><small>Slot ${i + 1}</small>`;
+      const row = document.createElement('div'); row.className = 'row';
+      const use = document.createElement('button'); use.textContent = 'USE'; use.onclick = () => onUse(i);
+      const drop = document.createElement('button'); drop.textContent = 'DROP'; drop.onclick = () => onDrop(i);
+      row.append(use, drop); d.append(row); grid.append(d);
+    });
   }
 
   // in a car the weapon panel shows the car instead

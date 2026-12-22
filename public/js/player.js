@@ -169,6 +169,7 @@ export class LocalPlayer {
     let speed = downed ? PLAYER.crawl : this.crouch ? PLAYER.crouch : this.ads ? PLAYER.ads : this.tacT > 0 && this.sprint ? PLAYER.tacSprint : this.sprint ? PLAYER.sprint : PLAYER.walk; if (ctx.stunned) speed *= 0.45;
     speed *= WEAPONS[ctx.weapon]?.move ?? 1;
     if (ctx.plating) speed *= 0.75;
+    speed *= ctx.bagSpeed ?? 1;
     if (b.y < -0.35) speed *= 0.6;
 
     if (this.slideT > 0) {

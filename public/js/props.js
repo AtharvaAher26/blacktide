@@ -141,11 +141,18 @@ function attGeo(kind) {
   else { cyl(L, 0.045, 0.045, 0.34, 14, 0, 0.1, 0, 0x24282c, 0, Math.PI/2); cyl(L, 0.048,0.048,0.03,14, -0.1,0.1,0,0x3d4630,0,Math.PI/2); }
   return merge(L);
 }
+function bagGeo(tier) {
+  const L = []; const c = tier >= 3 ? 0x8a5a1d : tier === 2 ? 0x2f6fb5 : 0x46523a;
+  box(L, 0.42, 0.52, 0.28, 0, 0.27, 0, c); box(L, 0.36, 0.3, 0.1, 0, 0.24, 0.18, 0x2e3330);
+  box(L, 0.44, 0.08, 0.3, 0, 0.55, 0, 0x20262a); box(L, 0.08, 0.34, 0.03, -0.14, 0.3, -0.16, 0x17181a); box(L, 0.08, 0.34, 0.03, 0.14, 0.3, -0.16, 0x17181a);
+  box(L, 0.2, 0.05, 0.05, 0, 0.62, 0, 0xf4c13d);
+  return merge(L);
+}
 const cache = new Map();
 export function lootGeometry(type, extra) {
-  const key = type === 'ammo' || type === 'att' ? `${type}:${extra}` : type;
+  const key = type === 'ammo' || type === 'att' || type === 'bag' ? `${type}:${extra}` : type;
   if (!cache.has(key)) {
-    cache.set(key, type === 'att' ? attGeo(extra) : ({ cash: cashGeo, plates: platesGeo, revive: medkitGeo, mask: maskGeo, streak: streakGeo }[type]?.() ?? ammoGeo(extra)));
+    cache.set(key, type === 'att' ? attGeo(extra) : type === 'bag' ? bagGeo(extra) : ({ cash: cashGeo, plates: platesGeo, revive: medkitGeo, med: medkitGeo, mask: maskGeo, streak: streakGeo }[type]?.() ?? ammoGeo(extra)));
   }
   return cache.get(key);
 }
