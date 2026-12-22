@@ -86,7 +86,14 @@ export class Entities {
     this.streakBeam = beamMaterial('#ffb21f', 0.7);
   }
 
+  setMap(map, world) {
+    this.map = map; this.world = world;
+    if (this.stationRoot) { this.scene.remove(this.stationRoot); }
+    this.buildStations();
+  }
   buildStations() {
+    this.stationRoot = new THREE.Group();
+    this.scene.add(this.stationRoot);
     const body = std(0x2b3238, { metalness: 0.5, roughness: 0.5 });
     const screen = glowing(0x35d06a, 1.3);
     const dollar = new THREE.SpriteMaterial({ map: iconTexture('$', '#6fe37a'), transparent: true, depthWrite: false });
@@ -102,7 +109,7 @@ export class Entities {
       sprite.scale.setScalar(0.9);
       const b = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 26, 10, 1, true).translate(0, 16, 0), beam);
       g.add(stand, scr, sprite, b, buyStationProps());
-      this.scene.add(g);
+      this.stationRoot.add(g);
     }
   }
 

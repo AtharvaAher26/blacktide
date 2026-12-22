@@ -1,7 +1,7 @@
 // Bot AI: perception, decisions, navigation and gunplay.
 import { ST, FL, PLAYER, WEAPONS } from '../shared/config.js';
 import { distToCar } from '../shared/vehicle.js';
-import { MAP, WORLD, NAV, eyeHeight } from './match.js';
+import { eyeHeight } from './match.js';
 import { value, clearLine, seekCover, errand, doErrand, useStreak, readUav, claim, claimedByMate, releaseClaim, buildingKey } from './tactics.js';
 
 const PREF = { pistol: 14, shotgun: 7, smg: 13, ar: 30, lmg: 34, sniper: 75 };
@@ -11,7 +11,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const ARRIVE = { follow: 4, revive: 1.7, buy: 2.8, contract: 2.5, loadout: 3, objective: 3 };
 const leaderOf = (a) => (a.squad.human ? a.squad.members.find((m) => !m.bot && (m.state === ST.GROUND || m.state === ST.DOWNED)) : null);
 // enterable buildings (shared/map.js interiors, with stair flights)
-const interiorAt = (x, z) => MAP.interiors.find((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) ?? null;
+const interiorAt = (match, x, z) => match.map.interiors.find((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) ?? null;
 // waypoints that take a bot from the ground to loot at height y in building b
 function viaUp(b, y) {
   const via = [];
@@ -93,8 +93,8 @@ function glide(match, a, dt) {
   a.vy = chute ? -10 : -40;
   a.yaw = Math.atan2(-dx, -dz);
   a.onGround = false;
-  WORLD.move(a, dt);
-  if (!chute && a.y - MAP.height(a.x, a.z) < 55) a.state = ST.CHUTE;
+  match.world.move(a, dt);
+  if (!chute && a.y - match.map.height(a.x, a.z) < 55) a.state = ST.CHUTE;
   if (a.onGround) {
     a.state = ST.GROUND;
     a.vx = a.vz = 0;
@@ -112,7 +112,7 @@ function crawl(match, a, dt) {
     if (d > 2) { a.vx = (dx / d) * 0.9; a.vz = (dz / d) * 0.9; a.yaw = Math.atan2(-dx, -dz); }
   }
   a.vy -= PLAYER.gravity * dt;
-  WORLD.move(a, dt);
+  match.world.move(a, dt);
 }
 
 function canSee(match, a, t) {
@@ -204,7 +204,7 @@ function decide(match, a) {
   const ride = leader?.car;
   if (ride && targetDist > 20 && ride.seats.includes(null) && Math.hypot(ride.x - a.x, ride.z - a.z) < 30) { setGoal(ai, ride.x, ride.z, 'board', ride.id); return; }
 
-  const here = interiorAt(a.x, a.z);
+  const here = interiorAt(match, a.x, a.z);
   if (here && a.y > here.base + 2.6 && (inGas || outsideNext) && ai.goalKind !== 'exit') {
     setGoal(ai, here.x, here.z, 'exit', null, viaDown(here, a.y));
     return;
@@ -242,8 +242,8 @@ function decide(match, a) {
     const consider = (x, y, z, ref, key) => {
       const raw = Math.hypot(x - a.x, z - a.z);
       if (raw > 115 || claimedByMate(match, a, key)) return; // a mate is already on this one
-      const b = interiorAt(x, z);
-      const upper = y - MAP.height(x, z) > 0.6;
+      const b = interiorAt(match, x, z);
+      const upper = y - match.map.height(x, z) > 0.6;
       if (upper && !(b && b.stairs.length)) return; // unreachable loot (roofs without stairs)
       let d = raw * (b ? 0.55 : 1); // prefer going indoors
       // spread the squad: a building a mate is clearing, or a spot right next
@@ -287,7 +287,7 @@ function decide(match, a) {
     // clear a nearby building instead of always wandering outdoors; each mate
     // claims a different one, so the squad sweeps a cluster together
     if (match.rand() < 0.45) {
-      const near = MAP.interiors.filter((b) => Math.hypot(b.x - a.x, b.z - a.z) < 85 && b !== here)
+      const near = match.map.interiors.filter((b) => Math.hypot(b.x - a.x, b.z - a.z) < 85 && b !== here)
         .sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z))
         .slice(0, 6)
         .find((b) => !claimedByMate(match, a, buildingKey(b)));
@@ -310,7 +310,7 @@ function decide(match, a) {
       const ang = match.rand() * 6.28, r = 20 + match.rand() * 60;
       let x = a.x + Math.cos(ang) * r, zz = a.z + Math.sin(ang) * r;
       if (z.stage !== 'idle' && Math.hypot(x - z.x, zz - z.z) > z.r * 0.8) { x = z.x + Math.cos(ang) * z.r * 0.4; zz = z.z + Math.sin(ang) * z.r * 0.4; }
-      if (Math.abs(x) < 275 && Math.abs(zz) < 275 && !NAV.isBlocked(x, zz)) { setGoal(ai, x, zz, 'wander'); break; }
+      if (Math.abs(x) < 275 && Math.abs(zz) < 275 && !match.nav.isBlocked(x, zz)) { setGoal(ai, x, zz, 'wander'); break; }
     }
   }
 }
@@ -380,7 +380,7 @@ function aimAndFire(match, a, t, dist, dt) {
     dirs.push([x / n, y / n, z / n]);
   }
   const muzzle = [a.x + dx * 0.5, ey - 0.08, a.z + dz * 0.5];
-  if (!WORLD.los(a.x, ey, a.z, muzzle[0], muzzle[1], muzzle[2])) { muzzle[0] = a.x; muzzle[2] = a.z; }
+  if (!match.world.los(a.x, ey, a.z, muzzle[0], muzzle[1], muzzle[2])) { muzzle[0] = a.x; muzzle[2] = a.z; }
   a.nextShot = match.time + 60 / def.rpm + (def.auto ? 0 : 0.12 + (1 - ai.skill) * 0.3);
   match.fireWeapon(a, w, muzzle, dirs, match.time);
   if (def.auto && --ai.burst <= 0) {
@@ -407,7 +407,7 @@ function follow(match, a, dt, speed) {
   ai.repath -= dt;
   if (!ai.path || ai.pi >= ai.path.length || (ai.repath <= 0 && (ai.goalKind === 'follow' || ai.goalKind === 'hunt'))) {
     if (ai.repath > 0 && ai.path && ai.pi < ai.path.length) return false;
-    ai.path = dest.direct ? [[dest.x, dest.z]] : NAV.path(a.x, a.z, dest.x, dest.z); // stair flights: steer direct, ground nav marks them blocked
+    ai.path = dest.direct ? [[dest.x, dest.z]] : match.nav.path(a.x, a.z, dest.x, dest.z); // stair flights: steer direct, ground nav marks them blocked
     ai.pi = 0;
     ai.repath = 2.5 + match.rand() * 1.5;
   }
@@ -482,19 +482,19 @@ function tryPerch(match, a, t, dist) {
   const ai = a.ai;
   ai.perchT = match.time + 7; // failed attempts retry later, not every tick
   if (ai.skill < 0.3 || dist < 24 || a.health + a.armor < 120 || match.time - a.lastDamage < 2.5) return false;
-  const here = interiorAt(a.x, a.z);
+  const here = interiorAt(match, a.x, a.z);
   let b = here;
   if (!b) {
     if (dist < 30) return false;
     let bd = 7; // metres from the footprint edge, not the centre
-    for (const c of MAP.interiors) {
+    for (const c of match.map.interiors) {
       if (!c.stairs.length || !c.roofAccess) continue;
       const d = Math.hypot(clamp(a.x, c.x0, c.x1) - a.x, clamp(a.z, c.z0, c.z1) - a.z);
       if (d < bd) { bd = d; b = c; }
     }
     if (!b) return false;
   }
-  if (!b.stairs.length || interiorAt(t.x, t.z) === b) return false;
+  if (!b.stairs.length || interiorAt(match, t.x, t.z) === b) return false;
   const wid = a.weapons[a.cur]?.id;
   const roofY = b.base + 0.08 + b.floors * 3.2;
   if (b.roofAccess && (dist > 38 || wid === 'sniper' || wid === 'ar' || wid === 'lmg')) {
@@ -545,7 +545,7 @@ function coverAnchor(match, a, t, pref) {
     const rx = (ux / ul) * cos - (uz / ul) * sin, rz = (ux / ul) * sin + (uz / ul) * cos;
     let x = t.x + rx * pref, z = t.z + rz * pref;
     if (hurtMate) { x = x * 0.6 + mate.x * 0.4; z = z * 0.6 + mate.z * 0.4; } // stay close enough to trade
-    if (!NAV.isBlocked(x, z)) { ai.anchor = { x, z }; break; }
+    if (!match.nav.isBlocked(x, z)) { ai.anchor = { x, z }; break; }
   }
   return ai.anchor;
 }
@@ -639,7 +639,7 @@ function onGround(match, a, dt) {
     }
     // target inside a building and we are not (or the reverse): path through
     // the door instead of strafing into the wall
-    if (dist > 3 && interiorAt(a.x, a.z) !== interiorAt(t.x, t.z)) {
+    if (dist > 3 && interiorAt(match, a.x, a.z) !== interiorAt(match, t.x, t.z)) {
       setGoal(ai, t.x, t.z, 'hunt');
       follow(match, a, dt, PLAYER.walk);
       wantsMove = Math.hypot(a.vx, a.vz) > 0.5;
@@ -753,7 +753,7 @@ function finishMove(match, a, dt, wantsMove, crouch, sprint) {
   a.flags = (crouch ? FL.CROUCH : 0) | (sprint ? FL.SPRINT : 0) | (ai.target ? FL.ADS : 0);
   a.h = crouch ? PLAYER.crouchH : PLAYER.standH;
   a.vy -= PLAYER.gravity * dt;
-  WORLD.move(a, dt);
+  match.world.move(a, dt);
   ai.stuckT += dt;
   if (ai.stuckT >= 1) {
     if (wantsMove && Math.hypot(a.x - ai.lx, a.z - ai.lz) < 0.7) {
@@ -762,8 +762,8 @@ function finishMove(match, a, dt, wantsMove, crouch, sprint) {
       if (ai.path && ai.pi < ai.path.length - 1) ai.pi++; // skip the corner we are stuck on
       else ai.path = null;
       if ((ai.stuckCount ?? 0) >= 1) { // corner pocket: step out to the nearest free nav cell
-        const cell = NAV.nearestFree(a.x, a.z), fx = (cell % NAV.n) - NAV.half + 0.5, fz = Math.floor(cell / NAV.n) - NAV.half + 0.5;
-        if (Math.hypot(fx - a.x, fz - a.z) < 3.5) { a.x = fx; a.z = fz; a.y = Math.max(a.y, MAP.height(fx, fz)); ai.path = null; }
+        const cell = match.nav.nearestFree(a.x, a.z), fx = (cell % match.nav.n) - match.nav.half + 0.5, fz = Math.floor(cell / match.nav.n) - match.nav.half + 0.5;
+        if (Math.hypot(fx - a.x, fz - a.z) < 3.5) { a.x = fx; a.z = fz; a.y = Math.max(a.y, match.map.height(fx, fz)); ai.path = null; }
       }
       ai.strafe *= -1;
       ai.stuckCount = (ai.stuckCount ?? 0) + 1;
@@ -799,5 +799,5 @@ function inGulag(match, a, dt) {
   if (sees) { ai.onTarget += dt; aimAndFire(match, a, foe, dist, dt); }
   a.flags = 0;
   a.vy -= PLAYER.gravity * dt;
-  WORLD.move(a, dt);
+  match.world.move(a, dt);
 }

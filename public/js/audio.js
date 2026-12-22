@@ -366,6 +366,13 @@ export class Sound {
     if (out) notes.forEach((f, i) => this._tone(out, { f0: f, f1: f, dur: 0.22, type, at: i * step }));
   }
 
+  glass(pos) {
+    const out = this._out(pos, 0.55);
+    if (!out) return;
+    this._noise(out, { dur: 0.32, freq: 5200, type: 'highpass', gain: 1.15 });
+    this._noise(out, { dur: 0.18, freq: 3400, type: 'bandpass', q: 2, gain: 0.8, at: 0.03 });
+    for (const [f, at] of [[4200, 0], [5600, 0.05], [3100, 0.1], [6800, 0.14]]) this._tone(out, { f0: f, f1: f * 0.72, dur: 0.14, type: 'sine', gain: 0.16, at });
+  }
   pickup() { this.jingle([660, 990], 0.05, 'sine', 0.2); }
   cash() { this.jingle([1320, 1760, 2090], 0.045, 'sine', 0.13); }
   beep(f = 880) { this.jingle([f], 0, 'square', 0.08); }

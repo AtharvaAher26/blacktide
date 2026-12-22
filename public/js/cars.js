@@ -29,11 +29,21 @@ export class Cars {
     this.burnt = new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x2a2523, roughness: 0.95, metalness: 0.1 });
     this.root = new THREE.Group();
     scene.add(this.root);
-    this.list = map.vehicles.map((v, id) => this.build(v, id));
-    for (const [x, z, yaw] of [[-255,150,0.4],[-240,190,-0.3],[-265,110,0.9]]) this.list.push(this.build({ type: 'boat', paint: 'boat', x, y: 0.1, z, yaw }, this.list.length));
+    this.buildList(map);
     this.reset();
   }
 
+  buildList(map) {
+    this.list = map.vehicles.map((v, id) => this.build(v, id));
+    for (const [type, paint, x, z, yaw] of [['sedan','paint_blue',-178,132,0],['suv','paint_green',150,-118,0],['sedan','paint_red',-108,-148,1.57],['van','paint_blue',190,92,0],['suv','paint_green',34,184,1.57],['sedan','paint_white',212,-4,0],['truck','olive',-208,2,0],['suv_luxury','yellow',2,-202,1.57]]) this.list.push(this.build({ type, paint, x, y: Math.max(0, map.height(x, z)), z, yaw }, this.list.length));
+    for (const [x, z, yaw] of [[-255,150,0.4],[-240,190,-0.3],[-265,110,0.9]]) this.list.push(this.build({ type: 'boat', paint: 'boat', x, y: 0.1, z, yaw }, this.list.length));
+  }
+  setMap(map, world) {
+    this.map = map; this.world = world;
+    while (this.root.children.length) this.root.remove(this.root.children[0]);
+    this.buildList(map);
+    this.reset();
+  }
   build(spawn, id) {
     const { body, wheels } = spawn.type === 'boat' ? boatParts() : carParts(spawn.type, spawn.paint);
     const group = new THREE.Group();

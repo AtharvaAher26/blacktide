@@ -604,3 +604,6 @@ body.bt-touch.bt-driving #hotbar{display:none}
   #endscreen h1{font-size:46px;letter-spacing:6px}
   .statgrid{gap:7px}.statgrid div{padding:9px 6px}.statgrid b{font-size:23px}
 }
+#mapsel{grid-template-columns:repeat(2,1fr)}
+#mapsel button{min-height:46px;padding:8px 10px}
+#mapsel button{min-height:40px;padding:6px 10px}

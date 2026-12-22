@@ -258,6 +258,15 @@ export class Effects {
     }
   }
 
+  glassShards(p) {
+    for (let i = 0; i < 26; i++) {
+      this.glow.emit({ x: p.x + rand(0.7), y: p.y + rand(0.6), z: p.z + rand(0.7), vx: rand(3.4), vy: rand(2.6) + 0.4, vz: rand(3.4), t: 0, life: 0.4 + Math.random() * 0.5, s0: 0.07, s1: 0.02, r: 0.75, gr: 1.05, b: 1.35, g: 11 });
+    }
+    for (let i = 0; i < 8; i++) {
+      this.dust.emit({ x: p.x, y: p.y, z: p.z, vx: rand(1.6), vy: rand(1.2), vz: rand(1.6), t: 0, life: 0.5, s0: 0.06, s1: 0.3, r: 0.72, gr: 0.82, b: 0.88, a: 0.5, g: 4, drag: 2 });
+    }
+  }
+
   armorShards(p) {
     for (let i = 0; i < 16; i++) {
       this.glow.emit({ x: p.x, y: p.y, z: p.z, vx: rand(6), vy: rand(4) + 1.5, vz: rand(6), t: 0, life: 0.35 + Math.random() * 0.3, s0: 0.09, s1: 0.03, r: 0.35, gr: 0.75, b: 1.6, g: 9 });

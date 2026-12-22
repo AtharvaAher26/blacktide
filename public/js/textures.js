@@ -353,6 +353,14 @@ const DEFS = {
   rubber: [() => metal('#161616'), 1, 0.95, 0],
   gulag_floor: [() => concrete('#77736b', false), 4, 0.9, 0],
   gulag_wall: [() => concrete('#5d5a55'), 3, 0.95, 0],
+  stone: [() => concrete('#8a8274'), 2.2, 0.95, 0],
+  scorched: [() => paint('#241d18', (g) => { blotches(g, 256, 256, 40, 'rgba(0,0,0,0.5)', 8, 60); blotches(g, 256, 256, 18, 'rgba(120,70,30,0.25)', 6, 40); speckle(g, 256, 256, 4200, 0.2); streaks(g, 20, '10,8,6', 0.3, 150); }), 2.4, 0.97, 0],
+  sign_red: [() => metal('#a83226', 0.25), 2, 0.5, 0.25],
+  sign_teal: [() => metal('#1f7a72', 0.2), 2, 0.45, 0.3],
+  sign_yellow: [() => metal('#d9a521', 0.25), 2, 0.5, 0.25],
+  rubble: [() => paint('#6e675c', (g) => { for (let i = 0; i < 260; i++) { const v = 70 + rng() * 110; g.fillStyle = `rgba(${v},${v * 0.95},${v * 0.88},0.9)`; g.save(); g.translate(rng() * 256, rng() * 256); g.rotate(rng() * 3); g.fillRect(-4 - rng() * 14, -3 - rng() * 7, 8 + rng() * 28, 6 + rng() * 14); g.restore(); } speckle(g, 256, 256, 5000, 0.2); }), 1.8, 0.97, 0],
+  mud: [() => paint('#4c3d2a', (g) => { blotches(g, 256, 256, 44, 'rgba(30,22,14,0.4)', 10, 64); blotches(g, 256, 256, 22, 'rgba(110,88,58,0.3)', 8, 44); speckle(g, 256, 256, 5200, 0.18); }), 2.4, 0.9, 0],
+  sand: [() => paint('#c9a86a', (g) => { for (let y = 0; y < 256; y += 7) { g.strokeStyle = `rgba(150,116,64,${0.12 + rng() * 0.14})`; g.beginPath(); for (let x = 0; x <= 256; x += 16) g.lineTo(x, y + Math.sin(x / 22 + y) * 2.4); g.stroke(); } speckle(g, 256, 256, 6000, 0.14); }), 2.6, 0.96, 0],
 };
 
 // Relief strength per surface family. Bump is derived from the painted

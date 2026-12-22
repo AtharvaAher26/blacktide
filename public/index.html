@@ -17,24 +17,27 @@
 <div id="loading">
   <div class="logo">BLACKTIDE</div>
   <div class="bar"><i></i></div>
-  <div id="loadtext">Building Kestrel Island…</div>
+  <div id="loadtext">Building the island…</div>
 </div>
 
 <div id="menu" class="screen hidden">
-  <header class="topbar"><div class="topbrand"><span class="mark"></span>BLACKTIDE</div><nav><span class="on">PLAY</span><span>OPERATOR</span><span>LOADOUT</span><span>SEASON 01</span></nav><div class="serverpill"><i></i>KESTREL ISLAND · ONLINE</div></header>
+  <header class="topbar"><div class="topbrand"><span class="mark"></span>BLACKTIDE</div><nav><span class="on">PLAY</span><span>OPERATOR</span><span>LOADOUT</span><span>SEASON 01</span></nav><div class="serverpill"><i></i><span id="servermap">KESTREL ISLAND</span> · ONLINE</div></header>
   <div class="menu-left">
     <div class="brand">
-      <div class="kicker">SEASON 01 · KESTREL ISLAND</div>
+      <div class="kicker">SEASON 01 · <span id="kickermap">KESTREL ISLAND</span></div>
       <h1>BLACK<em>TIDE</em></h1>
       <h2>MULTIPLAYER BATTLE ROYALE</h2>
-      <div class="herostats"><span><b>100</b>OPERATORS</span><span><b>5</b>MODES</span><span><b>10–15</b>MIN MATCH</span></div>
+      <div class="herostats"><span><b>100</b>OPERATORS</span><span><b>4</b>MAPS</span><span><b>10–15</b>MIN MATCH</span></div>
     </div>
     <label>CALLSIGN<input id="name" maxlength="16" autocomplete="off" spellcheck="false"></label>
     <div class="field">MODE
       <div class="seg" id="mode"><button data-v="solo">SOLO</button><button data-v="duos">DUOS</button><button data-v="quads">QUADS</button></div>
     </div>
     <div class="field">GAME MODE
-      <div class="seg modecards" id="variant"><button data-v="br"><b>BATTLE ROYALE</b><small>100 · Kestrel Island</small></button><button data-v="night"><b>NIGHT OPS</b><small>100 · Low light</small></button><button data-v="fast"><b>FAST DROP</b><small>24 · Quick match</small></button><button data-v="tdm"><b>DOWNTOWN TDM</b><small>32 · Respawn</small></button><button data-v="arena"><b>ARENA 4V4</b><small>8 · First to 30</small></button></div>
+      <div class="seg modecards" id="variant"><button data-v="br"><b>BATTLE ROYALE</b><small>100 · Battle Royale</small></button><button data-v="night"><b>NIGHT OPS</b><small>100 · Low light</small></button><button data-v="fast"><b>FAST DROP</b><small>24 · Quick match</small></button><button data-v="tdm"><b>DOWNTOWN TDM</b><small>32 · Respawn</small></button><button data-v="arena"><b>ARENA 4V4</b><small>8 · First to 30</small></button></div>
+    </div>
+    <div class="field">MAP
+      <div class="seg modecards" id="mapsel"><button data-v="kestrel"><b>KESTREL ISLAND</b><small>Modern island</small></button><button data-v="frontline"><b>ASHEN FRONT 1944</b><small>WW2 trenches</small></button><button data-v="ironcity"><b>IRON CITY 2032</b><small>Modern war city</small></button><button data-v="duneharbor"><b>DUNE HARBOR</b><small>Desert port</small></button></div>
     </div>
     <div class="field">BOT DIFFICULTY
       <div class="seg" id="diff"><button data-v="recruit">RECRUIT</button><button data-v="regular">REGULAR</button><button data-v="veteran">VETERAN</button></div>
@@ -43,7 +46,7 @@
     <div class="field">GRAPHICS
       <div class="seg" id="quality"><button data-v="auto">AUTO</button><button data-v="high">HIGH</button><button data-v="medium">MEDIUM</button><button data-v="low">LOW</button></div>
     </div>
-    <button id="deploy" class="cta"><span>DEPLOY</span><small>ENTER KESTREL ISLAND</small></button>
+    <button id="deploy" class="cta"><span>DEPLOY</span><small id="deploymap">ENTER KESTREL ISLAND</small></button>
     <button id="rejoin" class="hidden">REJOIN YOUR MATCH</button>
     <div id="touchhint">TOUCH&nbsp;·&nbsp;LEFT STICK MOVE (PUSH FAR = SPRINT)&nbsp;·&nbsp;DRAG RIGHT SIDE TO AIM&nbsp;·&nbsp;BUTTONS FIRE / ADS / JUMP</div>
     <div id="menuerr"></div>
@@ -66,7 +69,7 @@
       <div class="kg">
         <kbd>W A S D</kbd><span>Move</span><kbd>MOUSE</kbd><span>Aim / Fire / ADS</span>
         <kbd>SHIFT</kbd><span>Sprint · tap again Tactical</span><kbd>C</kbd><span>Crouch / Slide / Slide-cancel</span>
-        <kbd>SPACE</kbd><span>Jump / Mantle / Chute</span><kbd>R</kbd><span>Reload</span>
+        <kbd>SPACE</kbd><span>Jump / Mantle / Vault window</span><kbd>R</kbd><span>Reload</span>
         <kbd>F</kbd><span>Loot / Use / Revive / Cars</span><kbd>1 2</kbd><span>Swap weapon</span>
         <kbd>3</kbd><span>Killstreak · Shift+3 cycle</span><kbd>4</kbd><span>Armor plate</span>
         <kbd>Q / E</kbd><span>Lean peek</span><kbd>G H J T</kbd><span>Frag / Stun / Smoke / Knife</span>

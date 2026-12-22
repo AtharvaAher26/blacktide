@@ -24,6 +24,42 @@ export const POIS = [
 // named districts (same data as POIS; exported under both names)
 export const DISTRICTS = POIS;
 
+// Selectable maps. Same proven island skeleton (roads / stairs / nav / zone
+// all keep working) re-themed per map: POI names, terrain flattening,
+// material palette, vegetation, ground colours, lighting and a set of
+// themed landmark props. All original names/art — genre references only.
+export const MAPS = {
+  kestrel: {
+    name: 'KESTREL ISLAND', sub: 'Modern island · harbor + downtown', seed: 0,
+    ground: 'green', veg: 1, bush: 1, grass: 1,
+    sky: [0xa9c4d8, 0x2f66a8], fog: 0.00122, sun: 0xffe0b0, water: 0x14424f,
+    poiNames: {},
+    matMap: {},
+  },
+  frontline: {
+    name: 'ASHEN FRONT 1944', sub: 'WW2 town · trenches + bunkers', seed: 1944,
+    ground: 'mud', veg: 0.45, bush: 0.5, grass: 0.45, flatten: [5.2, 0.38],
+    sky: [0xb8b0a0, 0x5d6a72], fog: 0.00165, sun: 0xf2ddba, water: 0x2c3a36,
+    poiNames: { harbor: 'LANDING DOCKS', downtown: 'RUINED TOWN', base: 'FORT BASTION', airfield: 'GRASS AIRSTRIP', village: 'CHURCH VILLAGE', radar: 'ARTILLERY RIDGE', quarry: 'SHELL CRATERS', farm: 'BARN FIELDS', mill: 'SAWMILL' },
+    matMap: { plaster_blue: 'plaster', white: 'plaster', corrugated: 'rust', roofmetal: 'rust', olive: 'stone', cont_blue: 'cont_green', cont_yellow: 'olive' },
+  },
+  ironcity: {
+    name: 'IRON CITY 2032', sub: 'Modern war city · towers + checkpoints', seed: 2032,
+    ground: 'urban', veg: 0.16, bush: 0.25, grass: 0.12, flatten: [6.2, 0.58],
+    sky: [0x9fb4c4, 0x33506e], fog: 0.00145, sun: 0xffe6c4, water: 0x12333f,
+    poiNames: { harbor: 'PORT TERMINAL', downtown: 'IRON DOWNTOWN', base: 'GARRISON HQ', airfield: 'SKYPORT', village: 'OLD QUARTER', radar: 'SIGNAL HEIGHTS', quarry: 'METRO YARDS', farm: 'DEPOT FIELDS', mill: 'FABRICATOR ROW' },
+    matMap: { plaster: 'concrete', plaster_blue: 'glass', wood: 'darkmetal', barn: 'concrete', rooftile: 'roof', hay: 'crate', olive: 'concrete' },
+  },
+  duneharbor: {
+    name: 'DUNE HARBOR', sub: 'Desert port · cranes + market', seed: 777,
+    ground: 'sand', veg: 0.3, bush: 0.35, grass: 0.08, flatten: [4.2, 0.46],
+    sky: [0xd8c9a8, 0x4a7ca8], fog: 0.00105, sun: 0xfff0cc, water: 0x166b7a,
+    poiNames: { harbor: 'DUNE HARBOR', downtown: 'MARKET CITY', base: 'DESERT GARRISON', airfield: 'DUST AIRFIELD', village: 'PALM VILLAGE', radar: 'WATCHTOWER RIDGE', quarry: 'SALT QUARRY', farm: 'OASIS FARMS', mill: 'CARAVAN YARD' },
+    matMap: { plaster_blue: 'white', olive: 'plaster', barn: 'plaster', corrugated_red: 'cont_yellow', wood: 'plaster' },
+  },
+};
+export const MAP_IDS = Object.keys(MAPS);
+
 // River from the west coast to a headwater lake south-west of downtown. It
 // crosses exactly two roads; both crossings get a bridge. The channel bed is
 // below the water plane (y=0) and below nav's walkable height, so the river
@@ -50,7 +86,7 @@ const ROAD_LINKS = [
 
 const smooth = (t) => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
 
-function rawHeight(x, z, seed) {
+function rawHeight(x, z, seed, mapId = 'kestrel') {
   const n = fbm(x / 120 + 7.3, z / 120 - 2.1, seed, 4);
   let h = 1.4 + Math.pow(n, 1.7) * 30;
   const dr = Math.hypot(x - 20, z + 235);
@@ -59,6 +95,8 @@ function rawHeight(x, z, seed) {
     const d = Math.hypot(x - p.x, z - p.z);
     if (d < p.r + 35) h += (p.h - h) * smooth((p.r + 35 - d) / 35);
   }
+  const flat = MAPS[mapId]?.flatten;
+  if (flat) h += (flat[0] - h) * flat[1];
   // river channel: bed at -1.1 (under the y=0 water plane), banks blend out
   let rd = Math.hypot(x + 52, z - 126) - 6; // widened headwater lake
   for (let i = 1; i < RIVER.length; i++) rd = Math.min(rd, distToSeg(x, z, RIVER[i - 1][0], RIVER[i - 1][1], RIVER[i][0], RIVER[i][1]));
@@ -101,11 +139,16 @@ export const CARS = {
 };
 const CAR_FOR = { paint_red: 'sedan', paint_blue: 'van', paint_green: 'suv', paint_white: 'police_car', yellow: 'suv_luxury', olive: 'truck' };
 
-export function generateMap(seed = MAP_SEED) {
-  const rng = makeRng(seed);
+export function generateMap(seed = MAP_SEED, mapId = 'kestrel') {
+  if (typeof seed === 'string') { mapId = seed; seed = MAP_SEED; }
+  if (!MAPS[mapId]) mapId = 'kestrel';
+  const theme = MAPS[mapId];
+  const effSeed = seed + theme.seed;
+  const pois = POIS.map((p) => ({ ...p, name: theme.poiNames[p.id] ?? p.name }));
+  const rng = makeRng(effSeed);
   const heights = new Float32Array(HN * HN);
   for (let iz = 0; iz < HN; iz++) {
-    for (let ix = 0; ix < HN; ix++) heights[iz * HN + ix] = rawHeight(-HALF + ix * HM, -HALF + iz * HM, seed);
+    for (let ix = 0; ix < HN; ix++) heights[iz * HN + ix] = rawHeight(-HALF + ix * HM, -HALF + iz * HM, effSeed, mapId);
   }
   // Same triangle split as the rendered terrain mesh.
   const height = (x, z) => {
@@ -119,7 +162,7 @@ export function generateMap(seed = MAP_SEED) {
     return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz);
   };
 
-  const boxes = [], decor = [], lootSpots = [], crateSpots = [], trees = [], rocks = [], bushes = [];
+  const boxes = [], decor = [], lootSpots = [], crateSpots = [], trees = [], rocks = [], bushes = [], windows = [];
   const footprints = [], buyStations = [], contractSpots = [], roads = [], cars = [], vehicles = [], interiors = [];
   const poi = Object.fromEntries(POIS.map((p) => [p.id, p]));
 
@@ -193,9 +236,17 @@ export function generateMap(seed = MAP_SEED) {
       if (o.v0 > 0) put(o.a, o.b, y0, y0 + o.v0);
       put(o.a, o.b, y0 + o.v1, y1);
       if (!o.noFrame) frame(axis, c, o, y0, t);
-      if (o.v0 > 0) { // window glass (visual only, shots pass like other glass)
-        if (axis === 'x') deco(o.a + 0.03, y0 + o.v0 + 0.03, c - 0.03, o.b - 0.03, y0 + o.v1 - 0.03, c + 0.03, 'glass');
-        else deco(c - 0.03, y0 + o.v0 + 0.03, o.a + 0.03, c + 0.03, y0 + o.v1 - 0.03, o.b - 0.03, 'glass');
+      if (o.v0 > 0) { // breakable window pane: transparent, blocks movement
+        // while intact, breaks from shots/melee (networked per match)
+        const pane = axis === 'x'
+          ? { x0: o.a + 0.03, y0: y0 + o.v0 + 0.03, z0: c - 0.035, x1: o.b - 0.03, y1: y0 + o.v1 - 0.03, z1: c + 0.035 }
+          : { x0: c - 0.035, y0: y0 + o.v0 + 0.03, z0: o.a + 0.03, x1: c + 0.035, y1: y0 + o.v1 - 0.03, z1: o.b - 0.03 };
+        pane.id = windows.length;
+        pane.axis = axis;
+        pane.cx = (pane.x0 + pane.x1) / 2; pane.cy = (pane.y0 + pane.y1) / 2; pane.cz = (pane.z0 + pane.z1) / 2;
+        pane.sill = y0 + o.v0;
+        windows.push(pane);
+        boxes.push({ ...pane, mat: 'windowglass', hidden: true, windowId: pane.id });
       } else if (o.v1 < 3) { // open door leaf flat against the inside wall
         const wdt = Math.min(o.b - o.a, 1.1);
         if (axis === 'x') deco(o.b + 0.05, y0, c + t / 2 + 0.02, o.b + 0.05 + wdt, y0 + o.v1 - 0.05, c + t / 2 + 0.09, 'wood');
@@ -290,6 +341,50 @@ export function generateMap(seed = MAP_SEED) {
       deco(x0 - 0.06, yT - 0.2, z1 - 0.01, x1 + 0.06, yT - 0.02, z1 + 0.06, 'trim');
       deco(x0 - 0.06, yT - 0.2, z0, x0 + 0.01, yT - 0.02, z1, 'trim');
       deco(x1 - 0.01, yT - 0.2, z0, x1 + 0.06, yT - 0.02, z1, 'trim');
+      // --- realistic facade dressing (visual only, hash-placed so the RNG
+      // stream / loot layout never shifts): balconies, AC units, shutters,
+      // signs, awnings, drainpipes, scorch damage, rubble at the base ---
+      const hash = (a, b, c) => Math.abs(Math.floor(cx * 12.9898 + cz * 78.233 + a * 37.7 + b * 17.3 + c * 5.1)) % 100;
+      const winXs = [];
+      { const n = Math.floor((w - 1.0) / 3.1); for (let i = 0; i < n; i++) winXs.push(x0 + (w * (i + 0.5)) / n); }
+      for (let i = 0; i < winXs.length; i++) {
+        const mx = winXs[i], hsh = hash(f, i, 1);
+        if (f > 0 && hsh < 42) { // balcony slab + rails, front face
+          deco(mx - 1.05, y + 0.02, z0 - 0.95, mx + 1.05, y + 0.16, z0, 'concrete');
+          deco(mx - 1.05, y + 0.16, z0 - 0.98, mx + 1.05, y + 1.02, z0 - 0.9, 'darkmetal');
+          deco(mx - 1.08, y + 0.16, z0 - 0.98, mx - 1.0, y + 1.02, z0, 'darkmetal');
+          deco(mx + 1.0, y + 0.16, z0 - 0.98, mx + 1.08, y + 1.02, z0, 'darkmetal');
+          if (hsh < 14) deco(mx - 0.7, y + 0.16, z0 - 0.8, mx + 0.1, y + 0.62, z0 - 0.25, 'crate'); // stored crate
+        } else if (hsh < 72) { // AC unit under the window
+          deco(mx + 0.72, y + 0.42, z0 - 0.34, mx + 1.42, y + 1.0, z0 - 0.02, 'trim');
+          cyl(mx + 1.07, y + 0.71, z0 - 0.36, 0.21, 0.05, 'darkmetal', { axis: 'z', center: true });
+        }
+        if (hash(f, i, 2) < 30) { // shutters
+          deco(mx - 1.02, y + 1.02, z0 - 0.07, mx - 0.68, y + 2.34, z0 - 0.01, f % 2 ? 'olive' : 'wood');
+          deco(mx + 0.68, y + 1.02, z0 - 0.07, mx + 1.02, y + 2.34, z0 - 0.01, f % 2 ? 'olive' : 'wood');
+        }
+        if (hash(f, i, 3) < 16) deco(mx - 0.55, y + 0.25, z0 - 0.05, mx + 0.55, y + 1.0, z0 - 0.01, 'scorched'); // blast scorch
+        if (f > 0 && hash(f, i, 4) < 26) { // back balcony
+          deco(mx - 1.05, y + 0.02, z1, mx + 1.05, y + 0.16, z1 + 0.95, 'concrete');
+          deco(mx - 1.05, y + 0.16, z1 + 0.9, mx + 1.05, y + 1.02, z1 + 0.98, 'darkmetal');
+        }
+      }
+      if (f === 0 && w >= 9) { // shop sign + awning over the front door side
+        const signMats = ['sign_red', 'sign_teal', 'sign_yellow'];
+        deco(cx - 2.6, y + 2.62, z0 - 0.22, cx + 2.6, y + 3.08, z0 - 0.04, signMats[hash(0, 0, 5) % 3]);
+        deco(cx - 2.9, y + 2.42, z0 - 1.25, cx + 2.9, y + 2.52, z0, hash(0, 0, 6) < 50 ? 'barn' : 'olive');
+        deco(cx - 2.8, y, z0 - 1.2, cx - 2.68, y + 2.42, z0 - 1.08, 'darkmetal');
+        deco(cx + 2.68, y, z0 - 1.2, cx + 2.8, y + 2.42, z0 - 1.08, 'darkmetal');
+      }
+      if (f === 0) { // drainpipes + rubble piles against the walls
+        cyl(x0 + 0.32, y, z0 - 0.14, 0.07, FH * floors, 'darkmetal');
+        cyl(x1 - 0.32, y, z1 + 0.14, 0.07, FH * floors, 'darkmetal');
+        for (let i = 0; i < 3; i++) {
+          const rx = x0 + 1 + hash(0, i, 7) / 100 * (w - 2);
+          deco(rx - 0.55, base, z0 - 0.75, rx + 0.55, base + 0.34 + (hash(0, i, 8) % 30) / 100, z0 - 0.05, 'rubble');
+          deco(rx - 0.3, base + 0.3, z0 - 0.55, rx + 0.35, base + 0.58, z0 - 0.1, 'rubble');
+        }
+      }
 
       const slabMat = top && !o.pitched ? 'roof' : 'floor';
       if (stairs) interior.stairs.push(stairsAndSlab(x0, z0, x1, z1, y, f, slabMat));
@@ -315,6 +410,10 @@ export function generateMap(seed = MAP_SEED) {
       cbox(cx + w * 0.12, roofY, cz, 1.6, 1.0, 1.4, 'darkmetal');
       cyl(cx + w * 0.12, roofY + 1.0, cz, 0.5, 0.12, 'trim');
       if (floors >= 3) cyl(cx - w * 0.2, roofY, cz - d * 0.1, 0.06, 4.5, 'darkmetal');
+      cyl(cx - w * 0.32, roofY, cz + d * 0.22, 0.85, 1.5, 'rust'); // rooftop water tank
+      deco(cx - w * 0.32 - 0.9, roofY + 1.5, cz + d * 0.22 - 0.9, cx - w * 0.32 + 0.9, roofY + 1.66, cz + d * 0.22 + 0.9, 'darkmetal');
+      deco(cx + w * 0.3 - 1.1, roofY + 0.32, cz - d * 0.26 - 0.7, cx + w * 0.3 + 1.1, roofY + 0.42, cz - d * 0.26 + 0.7, 'glass'); // solar panel
+      deco(cx - w * 0.05 - 0.5, roofY, cz - d * 0.3 - 0.5, cx - w * 0.05 + 0.5, roofY + 0.8, cz - d * 0.3 + 0.5, 'trim'); // vent stack
       if (o.roofAccess && rng() < 0.8) crateSpots.push([cx - 0.5, roofY, cz, 1]);
       if (o.roofAccess) lootSpots.push([cx, roofY + 0.05, cz + 1.2]); // no stairs = no unreachable roof loot
     }
@@ -722,12 +821,171 @@ export function generateMap(seed = MAP_SEED) {
     interiors.push({ x: (x0 + x1) / 2, z, x0, z0: z - half, x1, z1: z + half, base: floorY, floors: 1, roofAccess: false, stairs: [], kind: 'tunnel' });
   }
 
+
+  // ---------- themed landmark props per map ----------
+  // Cover-looking props get real collision boxes (sandbags/barriers/walls);
+  // pure dressing (wire, signs, helipad paint) is decor tight to geometry.
+  const wire = (ax, az, bx, bz) => { // barbed-wire line: posts + 3 strands
+    const len = Math.hypot(bx - ax, bz - az), n = Math.max(2, Math.round(len / 3));
+    for (let i = 0; i <= n; i++) {
+      const x = ax + ((bx - ax) * i) / n, z = az + ((bz - az) * i) / n;
+      cyl(x, height(x, z) - 0.1, z, 0.05, 1.15, 'darkmetal');
+    }
+    for (const h of [0.45, 0.75, 1.05]) {
+      const steps = Math.ceil(len / 2);
+      for (let i = 0; i < steps; i++) {
+        const x0 = ax + ((bx - ax) * i) / steps, z0 = az + ((bz - az) * i) / steps;
+        const x1 = ax + ((bx - ax) * (i + 1)) / steps, z1 = az + ((bz - az) * (i + 1)) / steps;
+        deco(Math.min(x0, x1) - 0.03, height((x0 + x1) / 2, (z0 + z1) / 2) + h, Math.min(z0, z1) - 0.03,
+             Math.max(x0, x1) + 0.03, height((x0 + x1) / 2, (z0 + z1) / 2) + h + 0.05, Math.max(z0, z1) + 0.03, 'darkmetal');
+      }
+    }
+  };
+  const trench = (ax, az, bx, bz) => { // mud strip + sandbag lip both sides
+    const len = Math.hypot(bx - ax, bz - az), horiz = Math.abs(bx - ax) > Math.abs(bz - az);
+    const steps = Math.ceil(len / 4);
+    for (let i = 0; i < steps; i++) {
+      const x = ax + ((bx - ax) * (i + 0.5)) / steps, z = az + ((bz - az) * (i + 0.5)) / steps, y = height(x, z);
+      deco(x - (horiz ? 2 : 1.1), y + 0.02, z - (horiz ? 1.1 : 2), x + (horiz ? 2 : 1.1), y + 0.14, z + (horiz ? 1.1 : 2), 'mud');
+      if (i % 2 === 0) {
+        sandbags(x + (horiz ? 0 : 1.7), z + (horiz ? 1.7 : 0), horiz ? 0 : 1, 3.4);
+        sandbags(x - (horiz ? 0 : 1.7), z - (horiz ? 1.7 : 0), horiz ? 0 : 1, 3.4);
+      }
+    }
+    footprints.push([Math.min(ax, bx) - 2.5, Math.min(az, bz) - 2.5, Math.max(ax, bx) + 2.5, Math.max(az, bz) + 2.5, 'prop']);
+  };
+  const bunker = (cx, cz, rot) => {
+    const b = height(cx, cz), w = rot ? 5 : 8, d = rot ? 8 : 5;
+    cbox(cx, b - 0.3, cz, w, 2.5, d, 'concrete');
+    cbox(cx, b + 2.2, cz, w + 0.7, 0.45, d + 0.7, 'foundation');
+    deco(cx - (rot ? 0 : 2.6), b + 1.35, cz - (rot ? 2.6 : 0) - (rot ? 0 : d / 2 + 0.06), cx + (rot ? 0 : 2.6) + (rot ? -w / 2 - 0.06 : 0), b + 1.75, cz + (rot ? 2.6 : 0) + (rot ? 0 : -d / 2), 'scorched');
+    sandbags(cx, cz - d / 2 - 1.4, 0, w * 0.8, b);
+    sandbags(cx, cz + d / 2 + 1.4, 0, w * 0.8, b);
+    footprints.push([cx - w / 2 - 1, cz - d / 2 - 2.2, cx + w / 2 + 1, cz + d / 2 + 2.2, 'prop']);
+    lootSpots.push([cx + w / 2 + 2.2, height(cx + w / 2 + 2.2, cz) + 0.05, cz, 'high']);
+  };
+  const ruinedWall = (cx, cz, rot, len, h) => {
+    const b = height(cx, cz);
+    const segs = 4;
+    for (let i = 0; i < segs; i++) {
+      const t = (i + 0.5) / segs - 0.5, sh = h * (0.45 + 0.55 * Math.abs(Math.sin(cx + i * 2.1)));
+      if (rot) cbox(cx, b - 0.2, cz + t * len, 0.45, sh, len / segs - 0.15, 'brick');
+      else cbox(cx + t * len, b - 0.2, cz, len / segs - 0.15, sh, 0.45, 'brick');
+    }
+    deco(cx - (rot ? 0.9 : len / 3), b, cz - (rot ? len / 3 : 0.9), cx + (rot ? 0.9 : len / 3), b + 0.5, cz + (rot ? len / 3 : 0.9), 'rubble');
+    footprints.push([cx - (rot ? 1.2 : len / 2), cz - (rot ? len / 2 : 1.2), cx + (rot ? 1.2 : len / 2), cz + (rot ? len / 2 : 1.2), 'prop']);
+  };
+  if (mapId === 'frontline') {
+    const dt = poi.downtown, vil = poi.village, bs = poi.base, af = poi.airfield, fm = poi.farm;
+    trench(dt.x - 52, dt.z - 46, dt.x + 52, dt.z - 46);
+    trench(dt.x - 52, dt.z + 52, dt.x + 30, dt.z + 52);
+    trench(fm.x - 40, fm.z - 34, fm.x + 40, fm.z - 34);
+    wire(dt.x - 52, dt.z - 52, dt.x + 52, dt.z - 52);
+    wire(bs.x - 56, bs.z - 56, bs.x + 56, bs.z - 56);
+    wire(af.x - 60, af.z + 44, af.x + 60, af.z + 44);
+    bunker(dt.x - 48, dt.z + 18, true); bunker(dt.x + 52, dt.z - 18, true);
+    bunker(bs.x, bs.z - 62, false); bunker(af.x + 58, af.z - 30, true); bunker(fm.x - 48, fm.z + 6, true);
+    ruinedWall(dt.x - 18, dt.z - 22, false, 13, 4.2); ruinedWall(dt.x + 20, dt.z + 24, true, 12, 3.6);
+    ruinedWall(vil.x - 16, vil.z + 16, false, 11, 3.4); ruinedWall(poi.harbor.x + 18, poi.harbor.z + 44, false, 14, 4);
+    // church tower in the village
+    { const cx = vil.x - 12, cz = vil.z - 14, b = height(cx, cz);
+      cbox(cx, b - 0.3, cz, 6.4, 17, 6.4, 'stone');
+      deco(cx - 1.1, b + 12.6, cz - 3.28, cx + 1.1, b + 15.4, cz - 3.18, 'scorched'); // bell opening
+      deco(cx - 1.5, b + 8.4, cz - 3.3, cx + 1.5, b + 11.4, cz - 3.2, 'white'); // clock face
+      decor.push({ type: 'gable', x0: cx - 3.8, z0: cz - 3.8, x1: cx + 3.8, z1: cz + 3.8, y: b + 17, h: 5.5, along: 'x', mat: 'rooftile' });
+      cyl(cx, b + 22.2, cz, 0.07, 2.6, 'darkmetal');
+      footprints.push([cx - 3.6, cz - 3.6, cx + 3.6, cz + 3.6, 'prop']);
+      crateSpots.push([cx + 5, height(cx + 5, cz), cz, 1]);
+    }
+    for (const [x, z] of [[dt.x - 24, dt.z + 8], [dt.x + 26, dt.z - 8], [vil.x + 14, vil.z - 14], [fm.x + 30, fm.z + 24]]) {
+      const b = height(x, z);
+      deco(x - 2.4, b, z - 2.4, x + 2.4, b + 0.65, z + 2.4, 'rubble'); // shell-crater rubble
+      deco(x - 1.3, b + 0.5, z - 1.3, x + 1.3, b + 1.0, z + 1.3, 'mud');
+    }
+  } else if (mapId === 'ironcity') {
+    const dt = poi.downtown, bs = poi.base, af = poi.airfield, hb = poi.harbor;
+    // damaged towers flanking downtown (solid cores, broken tops, lit glass)
+    for (const [cx, cz, hgt] of [[dt.x - 52, dt.z - 44, 34], [dt.x + 54, dt.z - 40, 27], [dt.x + 52, dt.z + 48, 38], [dt.x - 54, dt.z + 46, 24]]) {
+      const b = height(cx, cz);
+      cbox(cx, b - 0.3, cz, 13, hgt, 13, 'concrete');
+      for (let y = 4; y < hgt - 2; y += 3.2) {
+        deco(cx - 6.56, b + y, cz - 5.4, cx - 6.44, b + y + 1.7, cz + 5.4, 'glass');
+        deco(cx + 6.44, b + y, cz - 5.4, cx + 6.56, b + y + 1.7, cz + 5.4, 'glass');
+        deco(cx - 5.4, b + y, cz - 6.56, cx + 5.4, b + y + 1.7, cz - 6.44, 'glass');
+      }
+      cbox(cx - 2.5, b + hgt - 0.3, cz + 1.5, 7, 2.6, 8, 'scorched'); // broken crown
+      deco(cx - 8.5, b, cz - 8.5, cx + 8.5, b + 0.8, cz - 6.8, 'rubble');
+      footprints.push([cx - 7.2, cz - 7.2, cx + 7.2, cz + 7.2, 'prop']);
+    }
+    // checkpoints on the downtown approaches
+    for (const [cx, cz, rot] of [[dt.x - 66, dt.z, 1], [dt.x + 68, dt.z, 1], [dt.x, dt.z - 58, 0], [dt.x, dt.z + 60, 0], [bs.x, bs.z - 60, 0]]) {
+      barrier(cx - (rot ? 0 : 3.4), cz - (rot ? 3.4 : 0), rot); barrier(cx + (rot ? 0 : 3.4), cz + (rot ? 3.4 : 0), rot);
+      sandbags(cx + (rot ? 2.2 : 0), cz + (rot ? 0 : 2.2), rot, 3.6);
+      const b = height(cx, cz);
+      deco(cx - 1.4, b, cz - 1.1, cx + 1.4, b + 2.5, cz + 1.1, 'darkmetal'); // guard booth
+      deco(cx - 1.45, b + 1.5, cz - 1.15, cx + 1.45, b + 2.2, cz + 1.15, 'glass');
+      deco(cx - 0.9, b + 2.62, cz - 0.12, cx + 0.9, b + 3.05, cz + 0.12, 'sign_teal');
+      footprints.push([cx - 2, cz - 2, cx + 2, cz + 2, 'prop']);
+    }
+    // subway entrance south of downtown
+    { const cx = dt.x - 16, cz = dt.z + 30, b = height(cx, cz);
+      deco(cx - 2.2, b + 0.03, cz - 3.4, cx + 2.2, b + 0.16, cz + 3.4, 'scorched');
+      for (let i = 0; i < 5; i++) deco(cx - 1.9, b + 0.16 - i * 0.02, cz - 3 + i * 1.25, cx + 1.9, b + 0.24 - i * 0.02, cz - 2.1 + i * 1.25, 'trim');
+      deco(cx - 2.45, b, cz - 3.6, cx - 2.25, b + 1.05, cz + 3.6, 'darkmetal');
+      deco(cx + 2.25, b, cz - 3.6, cx + 2.45, b + 1.05, cz + 3.6, 'darkmetal');
+      cyl(cx + 3.1, b, cz - 3.4, 0.09, 3.4, 'darkmetal');
+      deco(cx + 2.35, b + 3.0, cz - 3.52, cx + 3.85, b + 3.85, cz - 3.28, 'sign_teal');
+      footprints.push([cx - 2.8, cz - 3.9, cx + 2.8, cz + 3.9, 'prop']);
+    }
+    // helipad on the airfield apron
+    { const cx = af.x + 52, cz = af.z + 24, b = height(cx, cz);
+      cyl(cx, b + 0.02, cz, 7.5, 0.14, 'asphalt');
+      deco(cx - 0.35, b + 0.17, cz - 2.6, cx + 0.35, b + 0.22, cz + 2.6, 'white');
+      deco(cx - 2.2, b + 0.17, cz - 0.35, cx + 2.2, b + 0.22, cz + 0.35, 'white');
+      crateSpots.push([cx - 9, height(cx - 9, cz), cz, 1]);
+    }
+    ruinedWall(hb.x + 30, hb.z + 40, false, 15, 5); ruinedWall(poi.village.x - 20, poi.village.z - 18, true, 12, 4);
+    wire(bs.x - 56, bs.z + 56, bs.x + 56, bs.z + 56);
+  } else if (mapId === 'duneharbor') {
+    const hb = poi.harbor, vil = poi.village, dt = poi.downtown, fm = poi.farm;
+    crane(hb.x + 52, hb.z + 30, true);
+    container(fm.x - 30, fm.z + 30, false, 'cont_yellow'); container(fm.x - 30, fm.z + 30, false, 'cont_red', 1, height(fm.x - 30, fm.z + 30));
+    container(poi.mill.x + 26, poi.mill.z - 22, true, 'cont_blue'); container(dt.x - 58, dt.z + 30, false, 'cont_yellow');
+    // lighthouse on the harbor coast
+    { const cx = hb.x - 56, cz = hb.z + 34, b = Math.max(height(cx, cz), 0.6);
+      cbox(cx, b - 0.4, cz, 4.6, 3, 4.6, 'stone');
+      cyl(cx, b + 2.6, cz, 1.9, 13, 'white');
+      cyl(cx, b + 6.2, cz, 1.96, 2.2, 'sign_red');
+      cyl(cx, b + 11.4, cz, 1.96, 2.2, 'sign_red');
+      cyl(cx, b + 15.6, cz, 1.35, 1.7, 'glass');
+      decor.push({ type: 'dome', x: cx, y: b + 17.3, z: cz, r: 1.6, mat: 'sign_red' });
+      footprints.push([cx - 2.6, cz - 2.6, cx + 2.6, cz + 2.6, 'prop']);
+      crateSpots.push([cx + 5, height(cx + 5, cz), cz, 1]);
+    }
+    // market stalls with awnings in the village + market city
+    for (const [cx, cz] of [[vil.x - 13, vil.z - 6], [vil.x + 13, vil.z + 7], [vil.x, vil.z + 18], [dt.x - 24, dt.z + 12], [dt.x + 25, dt.z - 12], [fm.x + 8, fm.z + 26]]) {
+      const b = height(cx, cz);
+      cbox(cx, b - 0.05, cz, 3.6, 1.05, 1.7, 'wood');
+      deco(cx - 2.2, b + 2.35, cz - 1.5, cx + 2.2, b + 2.5, cz + 1.5, ['sign_red', 'sign_teal', 'sign_yellow'][Math.abs(Math.floor(cx + cz)) % 3]);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) deco(cx + sx * 2.05 - 0.06, b, cz + sz * 1.35 - 0.06, cx + sx * 2.05 + 0.06, b + 2.35, cz + sz * 1.35 + 0.06, 'wood');
+      deco(cx - 1.4, b + 1.05, cz - 0.6, cx - 0.3, b + 1.45, cz + 0.5, 'hay');
+      deco(cx + 0.4, b + 1.05, cz - 0.5, cx + 1.5, b + 1.4, cz + 0.6, 'crate');
+      footprints.push([cx - 2.3, cz - 1.7, cx + 2.3, cz + 1.7, 'prop']);
+      lootSpots.push([cx, b + 1.15, cz + 1.6, 'mid']);
+    }
+    for (const [x, z] of [[dt.x - 40, dt.z - 40], [fm.x - 44, fm.z - 20], [vil.x + 36, vil.z + 30]]) {
+      const b = height(x, z);
+      deco(x - 6, b, z - 2.2, x + 6, b + 0.85, z + 2.2, 'sand'); // sand drift
+      deco(x - 3.6, b + 0.6, z - 1.4, x + 3.6, b + 1.25, z + 1.4, 'sand');
+    }
+  }
+
   // roadside shacks and cover between POIs
   const overlapsFoot = (x0, z0, x1, z1) => footprints.some((f) => x1 > f[0] && x0 < f[2] && z1 > f[1] && z0 < f[3]);
   let shacks = 0;
   for (let i = 0; i < 900 && shacks < 16; i++) { // river/tunnel footprints reject more spots than before
     const x = (rng() - 0.5) * 500, z = (rng() - 0.5) * 500;
-    if (height(x, z) < 1.6 || POIS.some((p) => Math.hypot(x - p.x, z - p.z) < p.r + 12)) continue;
+    if (height(x, z) < 1.6 || pois.some((p) => Math.hypot(x - p.x, z - p.z) < p.r + 12)) continue;
     if (nearRoad(x, z, 8) || !nearRoad(x, z, 30) || overlapsFoot(x - 8, z - 8, x + 8, z + 8)) continue;
     const hs = [height(x - 4, z - 3.5), height(x + 4, z - 3.5), height(x - 4, z + 3.5), height(x + 4, z + 3.5), height(x, z)];
     const lo = Math.min(...hs), hi = Math.max(...hs);
@@ -793,35 +1051,38 @@ export function generateMap(seed = MAP_SEED) {
   }
 
   // ---------- vegetation ----------
-  for (let i = 0; i < 6000 && trees.length < 1100; i++) {
+  for (let i = 0; i < 6000 && trees.length < Math.round(1100 * theme.veg); i++) {
     const x = (rng() - 0.5) * 590, z = (rng() - 0.5) * 590;
     const h = height(x, z);
     if (h < 1.6) continue;
     const forest = fbm(x / 70 + 3, z / 70 + 9, seed + 7, 3);
     if (forest < 0.46 && rng() > 0.09) continue;
-    const near = POIS.find((p) => Math.hypot(x - p.x, z - p.z) < p.r);
+    const near = pois.find((p) => Math.hypot(x - p.x, z - p.z) < p.r);
     if (near && (near.id !== 'farm' && near.id !== 'village' && near.id !== 'mill' ? rng() > 0.04 : rng() > 0.25)) continue;
     if (nearRoad(x, z, 6) || overlapsFoot(x - 2, z - 2, x + 2, z + 2)) continue;
     const pine = h > 8 ? rng() < 0.85 : rng() < 0.4;
-    trees.push({ x, y: h, z, s: 0.8 + rng() * 0.7, a: rng() * 6.28, t: pine ? 0 : 1 });
+    let t = pine ? 0 : 1;
+    if (mapId === 'duneharbor' && h < 9) t = 2; // palms in the lowlands
+    else if (mapId === 'frontline' && rng() < 0.55) t = 3; // scorched dead trees
+    trees.push({ x, y: h, z, s: 0.8 + rng() * 0.7, a: rng() * 6.28, t });
   }
   for (const t of trees) addBox(t.x - 0.26, t.y - 0.5, t.z - 0.26, t.x + 0.26, t.y + 5 * t.s, t.z + 0.26, 'trunk', { hidden: true });
   for (let i = 0; i < 1200 && rocks.length < 260; i++) {
     const x = (rng() - 0.5) * 610, z = (rng() - 0.5) * 610;
     const h = height(x, z);
     if (h < -0.6 || overlapsFoot(x - 3, z - 3, x + 3, z + 3) || nearRoad(x, z, 4.5)) continue;
-    if (POIS.some((p) => Math.hypot(x - p.x, z - p.z) < p.r * 0.9)) continue;
+    if (pois.some((p) => Math.hypot(x - p.x, z - p.z) < p.r * 0.9)) continue;
     rocks.push({ x, y: h, z, s: 0.5 + Math.pow(rng(), 2) * 2.4, a: rng() * 6.28 });
   }
   for (const r of rocks) {
     const w = r.s * 0.82;
     addBox(r.x - w, r.y - 1, r.z - w, r.x + w, r.y + r.s * 0.78, r.z + w, 'rockbox', { hidden: true });
   }
-  for (let i = 0; i < 4000 && bushes.length < 1100; i++) {
+  for (let i = 0; i < 4000 && bushes.length < Math.round(1100 * theme.bush); i++) {
     const x = (rng() - 0.5) * 600, z = (rng() - 0.5) * 600;
     const h = height(x, z);
     if (h < 1.3 || overlapsFoot(x - 1, z - 1, x + 1, z + 1) || nearRoad(x, z, 4.5)) continue;
-    if (POIS.some((p) => Math.hypot(x - p.x, z - p.z) < p.r * 0.7)) continue;
+    if (pois.some((p) => Math.hypot(x - p.x, z - p.z) < p.r * 0.7)) continue;
     bushes.push({ x, y: h, z, s: 0.5 + rng() * 0.8, a: rng() * 6.28 });
   }
 
@@ -867,7 +1128,7 @@ export function generateMap(seed = MAP_SEED) {
     buyStations.push(freeSpot(poi[id].x + dx, poi[id].z + dz));
   }
   buyStations.push(freeSpot(-90, 60), freeSpot(100, -70), freeSpot(110, 40));
-  for (const p of POIS) {
+  for (const p of pois) {
     contractSpots.push(freeSpot(p.x + 22, p.z + 9));
     contractSpots.push(freeSpot(p.x - p.r * 0.6, p.z - p.r * 0.35));
   }
@@ -890,7 +1151,7 @@ export function generateMap(seed = MAP_SEED) {
   const tierOfPoi = (id) => (id === 'downtown' ? 'hot' : ['base', 'airfield', 'harbor', 'radar'].includes(id) ? 'high' : 'mid');
   const tierAt = (x, z) => {
     let best = null, bd = Infinity;
-    for (const p of POIS) { const d = Math.hypot(x - p.x, z - p.z); if (d < bd) { bd = d; best = p; } }
+    for (const p of pois) { const d = Math.hypot(x - p.x, z - p.z); if (d < bd) { bd = d; best = p; } }
     if (best.id === 'downtown' && bd < best.r + 12) return 'hot';
     return bd < best.r ? tierOfPoi(best.id) : 'low';
   };
@@ -899,7 +1160,7 @@ export function generateMap(seed = MAP_SEED) {
     const y = s[3] === 'ground' ? height(s[0], s[2]) + 0.05 : s[1];
     if (!inSolid(s[0], y, s[2])) loot.push([s[0], y, s[2], TIERS.includes(s[3]) ? s[3] : tierAt(s[0], s[2])]);
   }
-  for (const p of POIS) {
+  for (const p of pois) {
     for (let i = 0; i < 7; i++) {
       const a = rng() * Math.PI * 2, r = rng() * p.r * 0.85;
       const s = freeSpot(p.x + Math.cos(a) * r, p.z + Math.sin(a) * r);
@@ -913,9 +1174,13 @@ export function generateMap(seed = MAP_SEED) {
     if (height(x, z) > 1.5 && isFree(x, z)) crates.push([x, height(x, z), z]);
   }
 
+  if (Object.keys(theme.matMap).length) {
+    for (const b of boxes) if (theme.matMap[b.mat]) b.mat = theme.matMap[b.mat];
+    for (const d of decor) if (theme.matMap[d.mat]) d.mat = theme.matMap[d.mat];
+  }
   return {
-    seed, heights, height, boxes, decor, trees, rocks, bushes, roads, pois: POIS, districts: POIS,
+    seed, mapId, theme, heights, height, boxes, decor, trees, rocks, bushes, roads, pois, districts: pois,
     river: RIVER, bridges: BRIDGES, tunnel: TUNNEL,
-    lootSpots: loot, crateSpots: crates, buyStations, contractSpots, gulags, footprints, cars, vehicles, interiors,
+    windows, lootSpots: loot, crateSpots: crates, buyStations, contractSpots, gulags, footprints, cars, vehicles, interiors,
   };
 }

@@ -4,17 +4,31 @@ import {
   ST, FL, PLAYER, RARITY, WEAPONS, AMMO_TYPES, AMMO_MAX, AMMO_PACK, SHOP, LOADOUTS, ZONE_PHASES, ZONE_START_R,
   MODES, DIFFICULTY, LOBBY_SIZE, SNAP_RATE, VARIANTS, ATTACHMENTS, PERKS, BAGS, BAG_STACK,
 } from '../shared/config.js';
-import { generateMap } from '../shared/map.js';
+import { generateMap, MAPS } from '../shared/map.js';
 import { World, hitActor, stepNade } from '../shared/physics.js';
 import { CAR, distToCar, seatPos, stepCar, rayCar, exitSpot, pushOut } from '../shared/vehicle.js';
 import { Nav } from './nav.js';
 import { initBot, thinkBot, botHear } from './bots.js';
 
 export { stepNade };
-export const MAP = generateMap();
-export const WORLD = new World(MAP);
-export const NAV = new Nav(MAP);
-NAV.blockParked(MAP.vehicles);
+// Per-map cache: each selectable map gets its own collision/nav once.
+const MAP_CACHE = new Map();
+export function getMap(mapId = 'kestrel') {
+  if (!MAPS[mapId]) mapId = 'kestrel';
+  let e = MAP_CACHE.get(mapId);
+  if (!e) {
+    const map = generateMap(mapId);
+    const world = new World(map);
+    const nav = new Nav(map);
+    nav.blockParked(map.vehicles);
+    e = { map, world, nav };
+    MAP_CACHE.set(mapId, e);
+  }
+  return e;
+}
+export const MAP = getMap('kestrel').map;
+export const WORLD = getMap('kestrel').world;
+export const NAV = getMap('kestrel').nav;
 
 const BOT_NAMES = ['Viper', 'Ghost', 'Raven', 'Kodiak', 'Falcon', 'Nomad', 'Havoc', 'Wraith', 'Jackal', 'Specter', 'Onyx', 'Riptide', 'Maverick', 'Cobra', 'Sable', 'Bishop', 'Phantom', 'Warden', 'Hunter', 'Talon', 'Ranger', 'Saber', 'Reaper', 'Vandal', 'Grizzly', 'Arrow', 'Blitz', 'Cipher', 'Dagger', 'Echo', 'Frost', 'Gunner', 'Hex', 'Ion', 'Jett', 'Krait', 'Lynx', 'Mako', 'Nyx', 'Orca', 'Puma', 'Quill', 'Rook', 'Shade', 'Tango', 'Ursa', 'Volt', 'Wolf', 'Yeti', 'Zephyr', 'Ash', 'Bolt', 'Comet', 'Drift', 'Ember', 'Flint', 'Garnet', 'Harbor', 'Indigo', 'Jasper', 'Karma', 'Lotus', 'Mercury', 'Nova', 'Opal', 'Pulse', 'Atlas','Banshee','Cinder','Delta','Emberline','Flare','Granite','Halo','Iron','Juno','Kestrel','Lancer','Monsoon','North','Onyxline','Pioneer','Quartz','Ridge','Summit','Tempest','Umbra','Vortex','Willow','Xenon','Yard','Zenith','Anchor','Beacon','Cobalt','Dune','Everest','Fable','Glacier','Harrier','Iris','Javelin','Kindle','Lagoon','Meteor','Nimbus','Outlaw','Pyre','Quasar','Rogue','Sierra','Titan','Valor','Wardenline','Yonder','Zephyrline'];
 
@@ -72,9 +86,10 @@ export class Hub {
     const mode = Object.hasOwn(MODES, m.mode) ? m.mode : 'solo';
     const diff = Object.hasOwn(DIFFICULTY, m.diff) ? m.diff : 'regular';
     const variant = Object.hasOwn(VARIANTS, m.variant) ? m.variant : 'br';
-    c.joinInfo = { name: c.name, room, mode, diff, variant };
+    const mapId = Object.hasOwn(MAPS, m.mapId) ? m.mapId : 'kestrel';
+    c.joinInfo = { name: c.name, room, mode, diff, variant, mapId };
     let target = null;
-    const same = (x) => x.room === room && x.variant === variant && (room !== 'public' || x.mode === mode);
+    const same = (x) => x.room === room && x.variant === variant && x.mapId === mapId && (room !== 'public' || x.mode === mode);
     for (const x of this.matches) if (same(x) && x.state === 'lobby' && x.clients.size < LOBBY_SIZE) target = x;
     if (!target && !m.fresh) {
       for (const x of this.matches) if (same(x) && x.state === 'playing' && x.hasActiveHumans()) target = x;
@@ -83,7 +98,7 @@ export class Hub {
       // a frozen match nobody has come back to makes way for a new one
       if (this.matches.size >= 6) this.matches.delete([...this.matches].find((x) => !x.clients.size));
       if (this.matches.size >= 6) { send(c, { t: 'error', msg: 'Server is full. Try again in a few minutes.' }); return; }
-      target = new Match(this, room, mode, diff, variant);
+      target = new Match(this, room, mode, diff, variant, mapId);
       this.matches.add(target);
     }
     target.addClient(c);
@@ -134,7 +149,11 @@ export class Hub {
 }
 
 export class Match {
-  constructor(hub, room, mode, diffName, variant = 'br') {
+  constructor(hub, room, mode, diffName, variant = 'br', mapId = 'kestrel') {
+    this.mapId = MAPS[mapId] ? mapId : 'kestrel';
+    const gm = getMap(this.mapId);
+    this.map = gm.map; this.nav = gm.nav;
+    this.world = new World(this.map); // per-match: broken-window state must not leak between matches
     this.hub = hub;
     this.room = room;
     this.mode = mode;
@@ -185,7 +204,7 @@ export class Match {
 
   sendLobby() {
     const msg = {
-      t: 'lobby', room: this.room, mode: this.mode, diff: this.diffName, size: this.size, variant: this.variant,
+      t: 'lobby', room: this.room, mode: this.mode, diff: this.diffName, size: this.size, variant: this.variant, mapId: this.mapId,
       countdown: this.countdown === null ? null : Math.ceil(this.countdown),
       players: [...this.clients].map((c) => c.name),
     };
@@ -225,7 +244,7 @@ export class Match {
     else if (a.state === ST.GULAG_WAIT) this.toActor(a, { e: 'captured' });
     else if (a.state === ST.GULAG) {
       const g = a.gulag, foe = g.fighters.find((f) => f !== a);
-      this.toActor(a, { e: 'gulag', vs: foe.name, w: WEAPONS[g.wid].name, arena: MAP.gulags.indexOf(g.arena) });
+      this.toActor(a, { e: 'gulag', vs: foe.name, w: WEAPONS[g.wid].name, arena: this.map.gulags.indexOf(g.arena) });
     }
     this.toSquad(a.squad, { e: 'note', text: `${a.name} is back`, kind: 'good' });
   }
@@ -248,9 +267,9 @@ export class Match {
     this.projectiles = [];
     this.strikes = [];
     this.nextStrikeOnHuman = 0;
-    this.cars = MAP.vehicles.map((v, id) => ({ id, type: v.type, paint: v.paint, x: v.x, y: v.y, z: v.z, yaw: v.yaw, speed: 0, steer: 0, hp: CAR.hp, fuel: 100, seats: [null, null, null, null], dead: false, changed: -9, lastDriver: null, lastHit: null }));
+    this.cars = this.map.vehicles.map((v, id) => ({ id, type: v.type, paint: v.paint, x: v.x, y: v.y, z: v.z, yaw: v.yaw, speed: 0, steer: 0, hp: CAR.hp, fuel: 100, seats: [null, null, null, null], dead: false, changed: -9, lastDriver: null, lastHit: null }));
     // 100-operator lobbies get extra transport so squads are not stranded
-    if (this.size >= 100) for (const [type, paint, vx, vz, vyaw] of [['sedan','paint_blue',-178,132,0],['suv','paint_green',150,-118,0],['sedan','paint_red',-108,-148,1.57],['van','paint_blue',190,92,0],['suv','paint_green',34,184,1.57],['sedan','paint_white',212,-4,0],['truck','olive',-208,2,0],['suv_luxury','yellow',2,-202,1.57]]) this.cars.push({ id: this.cars.length, type, paint, x: vx, y: Math.max(0, MAP.height(vx, vz)), z: vz, yaw: vyaw, speed: 0, steer: 0, hp: CAR.hp, fuel: 100, seats: [null, null, null, null], dead: false, changed: -9, lastDriver: null, lastHit: null });
+    if (this.size >= 100) for (const [type, paint, vx, vz, vyaw] of [['sedan','paint_blue',-178,132,0],['suv','paint_green',150,-118,0],['sedan','paint_red',-108,-148,1.57],['van','paint_blue',190,92,0],['suv','paint_green',34,184,1.57],['sedan','paint_white',212,-4,0],['truck','olive',-208,2,0],['suv_luxury','yellow',2,-202,1.57]]) this.cars.push({ id: this.cars.length, type, paint, x: vx, y: Math.max(0, this.map.height(vx, vz)), z: vz, yaw: vyaw, speed: 0, steer: 0, hp: CAR.hp, fuel: 100, seats: [null, null, null, null], dead: false, changed: -9, lastDriver: null, lastHit: null });
     // harbor boats: drivable on water, same seat/drive protocol as cars
     for (const [bx, bz, byaw] of [[-255, 150, 0.4], [-240, 190, -0.3], [-265, 110, 0.9]]) this.cars.push({ id: this.cars.length, type: 'boat', paint: 'boat', x: bx, y: 0.1, z: bz, yaw: byaw, speed: 0, steer: 0, hp: CAR.hp, fuel: 100, seats: [null, null, null, null], dead: false, changed: -9, lastDriver: null, lastHit: null });
     this.drops = [];
@@ -287,12 +306,12 @@ export class Match {
       nameI++;
     }
     for (const s of this.squads) {
-      const poi = MAP.pois[Math.floor(this.rand() * MAP.pois.length)];
+      const poi = this.map.pois[Math.floor(this.rand() * this.map.pois.length)];
       let lx = poi.x + (this.rand() - 0.5) * poi.r * 1.4, lz = poi.z + (this.rand() - 0.5) * poi.r * 1.4;
       if (this.rand() < 0.4) {
         for (let i = 0; i < 20; i++) {
           lx = (this.rand() - 0.5) * 460; lz = (this.rand() - 0.5) * 460;
-          if (MAP.height(lx, lz) > 1.5) break;
+          if (this.map.height(lx, lz) > 1.5) break;
         }
       }
       s.drop = [lx, lz];
@@ -304,11 +323,11 @@ export class Match {
       }
     }
 
-    this.barrels = [[18, 18], [-8, -14], [30, -6], [-195, 140], [-215, 165], [120, -120], [-60, 90], [70, 60]].map(([x, z], id) => ({ id, x, y: Math.max(0, MAP.height(x, z)), z, dead: false }));
-    this.crates = MAP.crateSpots.map((p, i) => ({ id: i, x: p[0], y: p[1], z: p[2], open: false }));
-    this.contracts = MAP.contractSpots.map((p, i) => ({ id: i, x: p[0], y: p[1], z: p[2], type: ['recon', 'scavenger', 'bounty'][i % 3], taken: false }));
+    this.barrels = [[18, 18], [-8, -14], [30, -6], [-195, 140], [-215, 165], [120, -120], [-60, 90], [70, 60]].map(([x, z], id) => ({ id, x, y: Math.max(0, this.map.height(x, z)), z, dead: false }));
+    this.crates = this.map.crateSpots.map((p, i) => ({ id: i, x: p[0], y: p[1], z: p[2], open: false }));
+    this.contracts = this.map.contractSpots.map((p, i) => ({ id: i, x: p[0], y: p[1], z: p[2], type: ['recon', 'scavenger', 'bounty'][i % 3], taken: false }));
     const lootChance = this.size >= 100 ? 0.9 : (this.variant === 'arena' || this.variant === 'tdm') ? 0.15 : 0.72;
-    for (const s of MAP.lootSpots) {
+    for (const s of this.map.lootSpots) {
       if (this.rand() < lootChance) this.spawnRandomLoot(s[0], s[1], s[2], true, true, s[3]);
       // second offset drop at some spots keeps loot-per-player at 100 close to the old 64 balance
       if (this.size >= 100 && this.rand() < 0.25) this.spawnRandomLoot(s[0] + 1.3, s[1], s[2] + 0.8, true, true, s[3]);
@@ -317,7 +336,7 @@ export class Match {
       this.actors.forEach((a, i) => {
         a.team = i % 2;
         const bx = this.variant === 'arena' ? (a.team ? 48 : -28) : (a.team ? 55 : -35), bz = this.variant === 'arena' ? -8 + Math.floor(i / 2) * 7 : 5 + (i % 8) * 4 - 14;
-        a.x = bx; a.z = bz; a.y = Math.max(0, MAP.height(bx, bz)) + 0.1; a.state = ST.GROUND; a.onGround = true;
+        a.x = bx; a.z = bz; a.y = Math.max(0, this.map.height(bx, bz)) + 0.1; a.state = ST.GROUND; a.onGround = true;
         a.weapons = [{ id: 'ar', rarity: 2, ammo: WEAPONS.ar.mag, att: ['grip'] }, { id: 'pistol', rarity: 0, ammo: WEAPONS.pistol.mag }];
         a.res = { light: 120, rifle: 240, shell: 0, sniper: 0 }; a.armor = 100; a.plates = 4;
         if (a.ai) a.ai.drop = [10, 5];
@@ -385,13 +404,14 @@ export class Match {
     send(c, {
       t: 'start', resume: (a.resume ??= randomUUID()), resumed,
       drops: this.drops.map((d) => [d.id, r2(d.x), r2(d.y), r2(d.z), r2(Math.max(0, d.landAt - this.time)), d.used.has(a.id) ? 1 : 0]),
-      id: a.id, squad: a.squad.id, mode: this.mode, variant: this.variant, plane: this.plane, time: r2(this.time), room: this.room,
+      id: a.id, squad: a.squad.id, mode: this.mode, variant: this.variant, mapId: this.mapId, plane: this.plane, time: r2(this.time), room: this.room,
       roster: this.actors.map((x) => [x.id, x.name, x.squad.id, x.palette, x.bot ? 1 : 0]),
       loot: [...this.loot.values()].map(packLoot),
       crates: this.crates.map((cr) => [cr.id, r2(cr.x), r2(cr.y), r2(cr.z), cr.open ? 1 : 0]),
       contracts: this.contracts.filter((k) => !k.taken).map((k) => [k.id, r2(k.x), r2(k.y), r2(k.z), k.type]),
       cars: this.cars.map(packCar),
       barrels: this.barrels.filter((b) => !b.dead).map((b) => [b.id, r2(b.x), r2(b.y), r2(b.z)]),
+      brokenWindows: [...this.world.brokenWindows],
     });
   }
 
@@ -467,8 +487,8 @@ export class Match {
       const a = base + (i / items.length) * 6.28;
       let px = x + Math.cos(a) * 1.25, pz = z + Math.sin(a) * 1.25;
       // keep drops on the reachable side of walls
-      if (!WORLD.los(x, y + 0.6, z, px, y + 0.6, pz)) { px = x + Math.cos(a) * 0.25; pz = z + Math.sin(a) * 0.25; }
-      const g = WORLD.groundBelow(px, y + 0.8, pz, 0.1, 40);
+      if (!this.world.los(x, y + 0.6, z, px, y + 0.6, pz)) { px = x + Math.cos(a) * 0.25; pz = z + Math.sin(a) * 0.25; }
+      const g = this.world.groundBelow(px, y + 0.8, pz, 0.1, 40);
       this.addLoot({ ...it, x: px, y: (g ?? y) + 0.05, z: pz });
     });
   }
@@ -675,6 +695,13 @@ export class Match {
     return null;
   }
 
+  breakWindow(win, by) {
+    if (!win || this.world.brokenWindows.has(win.id)) return false;
+    this.world.breakWindow(win.id);
+    this.emit({ e: 'window', id: win.id, p: [r2(win.cx), r2(win.cy), r2(win.cz)] });
+    return true;
+  }
+
   fireWeapon(a, w, o, dirs, rt) {
     const def = WEAPONS[w.id];
     w.ammo--;
@@ -686,7 +713,9 @@ export class Match {
     const falloff = (d) => { const [r0, r1] = def.range; return d <= r0 ? 1 : d >= r1 ? def.min : 1 - ((d - r0) / (r1 - r0)) * (1 - def.min); };
     const maxR = def.scope ? 700 : def.range[1] * 2.2;
     for (const d of dirs) {
-      const wall = WORLD.raycast(o[0], o[1], o[2], d[0], d[1], d[2], maxR);
+      const wall = this.world.raycast(o[0], o[1], o[2], d[0], d[1], d[2], maxR);
+      const pane = this.world.windowHit(o[0], o[1], o[2], d[0], d[1], d[2], wall ? wall.t : maxR);
+      if (pane) this.breakWindow(pane.window, a); // bullet shatters glass and continues
       let best = wall ? wall.t : maxR, target = null, head = false, car = null;
       for (const k of this.cars) {
         const h = a.gulag ? null : rayCar(k, o[0], o[1], o[2], d[0], d[1], d[2], best);
@@ -907,6 +936,9 @@ export class Match {
   }
 
   explode(x, y, z, radius, dmg, owner, weapon, skip) {
+    for (const win of this.map.windows ?? []) {
+      if (Math.hypot(win.cx - x, win.cy - y, win.cz - z) < radius + 2.5) this.breakWindow(win, owner);
+    }
     this.emit({ e: 'boom', p: [r2(x), r2(y), r2(z)], r: radius });
     for (const t of this.actors) {
       if (t.car || skip?.includes(t)) continue;
@@ -915,7 +947,7 @@ export class Match {
       const cy = t.y + (t.state === ST.DOWNED ? 0.3 : 0.9);
       const d = Math.hypot(t.x - x, cy - y, t.z - z);
       if (d > radius) continue;
-      if (!WORLD.los(x, y + 0.6, z, t.x, cy + 0.4, t.z) && !WORLD.los(x, y + 0.6, z, t.x, cy - 0.5, t.z)) continue;
+      if (!this.world.los(x, y + 0.6, z, t.x, cy + 0.4, t.z) && !this.world.los(x, y + 0.6, z, t.x, cy - 0.5, t.z)) continue;
       let v = dmg * (1 - 0.7 * (d / radius));
       if (owner?.bot && !isBot(t)) v *= this.diff.dmgScale;
       this.damage(t, v, owner, { weapon });
@@ -960,7 +992,7 @@ export class Match {
     car.changed = this.time;
     a.car = null;
     a.h = PLAYER.standH;
-    const [x, y, z] = exitSpot(WORLD, car, a.seat);
+    const [x, y, z] = exitSpot(this.world, car, a.seat);
     this.teleport(a, x, y, z);
   }
 
@@ -1003,7 +1035,7 @@ export class Match {
     for (const car of this.cars) {
       // nobody at the wheel: let it roll to a stop
       if (!car.seats[0] && !car.dead && car.speed !== 0) {
-        stepCar(WORLD, car, {}, dt, this.cars);
+        stepCar(this.world, car, {}, dt, this.cars);
         car.changed = this.time;
       }
       // a driver whose game has frozen is not moving, whatever they last said
@@ -1107,7 +1139,7 @@ export class Match {
     const dist = Math.hypot(x - a.x, z - a.z);
     const inBounds = s === ST.GULAG ? Math.abs(x - a.gulag.arena.cx) < 15 && Math.abs(z - a.gulag.arena.cz) < 11 : Math.abs(x) <= 325 && Math.abs(z) <= 325;
     const climb = (s === ST.GROUND || s === ST.GULAG || s === ST.DOWNED) && (y - a.y > Math.max(1.2, dt * 9 + 0.6));
-    const inSolid = (s === ST.GROUND || s === ST.GULAG) && !WORLD.fits(x, y + 0.02, z, a.h, a.r * 0.8);
+    const inSolid = (s === ST.GROUND || s === ST.GULAG) && !this.world.fits(x, y + 0.02, z, a.h, a.r * 0.8);
     if (dist > a.budget + 1.2 || !inBounds || climb || inSolid) {
       this.teleport(a, a.x, a.y, a.z);
       return;
@@ -1122,7 +1154,7 @@ export class Match {
     a.h = a.flags & (FL.CROUCH | FL.SLIDE) ? PLAYER.crouchH : PLAYER.standH;
     if (s === ST.FREEFALL && m.chute) a.state = ST.CHUTE;
     if (s === ST.FREEFALL || s === ST.CHUTE) {
-      const g = WORLD.groundBelow(a.x, a.y + 0.5, a.z, a.r, 1.2);
+      const g = this.world.groundBelow(a.x, a.y + 0.5, a.z, a.r, 1.2);
       // deep water counts as landed: players wade at the surface
       if (m.land && (g !== null || a.y <= 0.1)) a.state = ST.GROUND;
     }
@@ -1181,7 +1213,7 @@ export class Match {
   }
 
   near(a, x, y, z, r = 3) { return Math.hypot(a.x - x, a.z - z) <= r && Math.abs(a.y - y) < 2.4; }
-  nearBuy(a) { return MAP.buyStations.some((b) => this.near(a, b[0], b[1], b[2], 3.8)); }
+  nearBuy(a) { return this.map.buyStations.some((b) => this.near(a, b[0], b[1], b[2], 3.8)); }
 
   onUse(a, m) {
     if (!this.canAct(a) || a.gulag) return;
@@ -1294,8 +1326,8 @@ export class Match {
     const [px, , pz] = m.p;
     if (Math.hypot(px - a.x, pz - a.z) > 320 || Math.abs(px) > 320 || Math.abs(pz) > 320) return;
     const drop = (x, z) => {
-      const hit = WORLD.raycast(x, 120, z, 0, -1, 0, 200);
-      return hit ? 120 - hit.t : Math.max(0, MAP.height(x, z));
+      const hit = this.world.raycast(x, 120, z, 0, -1, 0, 200);
+      return hit ? 120 - hit.t : Math.max(0, this.map.height(x, z));
     };
     if (s === 'loadout') {
       const y = drop(px, pz);
@@ -1349,6 +1381,8 @@ export class Match {
     if (!this.canAct(a) || this.time < a.nextShot) return;
     a.nextShot = this.time + 0.7;
     const fx = -Math.sin(a.yaw), fz = -Math.cos(a.yaw);
+    const pane = this.world.windowHit(a.x, a.y + eyeHeight(a), a.z, fx, 0, fz, 2.3);
+    if (pane) this.breakWindow(pane.window, a);
     for (const t of this.actors) {
       if (t.car || !this.hittable(a, t)) continue;
       const dx = t.x - a.x, dz = t.z - a.z, d = Math.hypot(dx, dz);
@@ -1375,7 +1409,9 @@ export class Match {
     const l = Math.hypot(...m.d); if (l < 0.5 || l > 1.5) return;
     a.knives--; a.nextShot = this.time + 0.55;
     const d = m.d.map((v) => v / l), o = [a.x, a.y + eyeHeight(a), a.z];
-    const wall = WORLD.raycast(o[0],o[1],o[2],d[0],d[1],d[2],45);
+    const wall = this.world.raycast(o[0],o[1],o[2],d[0],d[1],d[2],45);
+    const pane = this.world.windowHit(o[0],o[1],o[2],d[0],d[1],d[2],wall ? wall.t : 45);
+    if (pane) this.breakWindow(pane.window, a);
     let best = wall ? wall.t : 45, target = null;
     for (const t of this.actors) { if (t.car || !this.hittable(a,t)) continue; const h = hitActor(o[0],o[1],o[2],d[0],d[1],d[2],t.x,t.y,t.z,t.h,t.state===ST.DOWNED); if (h && h.t < best) { best=h.t; target=t; } }
     this.emit({ e:'knife', id:a.id, o:o.map(r2), end:[r2(o[0]+d[0]*best),r2(o[1]+d[1]*best),r2(o[2]+d[2]*best)] });
@@ -1427,7 +1463,7 @@ export class Match {
       for (let i = 0; i < 3; i++) {
         let best = null, bd = 1e9;
         for (const cr of this.crates) {
-          if (cr.open || used.has(cr.id) || Math.abs(cr.y - MAP.height(cr.x, cr.z)) > 1) continue;
+          if (cr.open || used.has(cr.id) || Math.abs(cr.y - this.map.height(cr.x, cr.z)) > 1) continue;
           const d = Math.hypot(cr.x - from.x, cr.z - from.z) + this.rand() * 15;
           if (d < bd && d > 8) { bd = d; best = cr; }
         }
@@ -1457,7 +1493,7 @@ export class Match {
       for (let i = 0; i < 40; i++) {
         const ang = this.rand() * 6.28, r = 60 + this.rand() * 90;
         const x = k.x + Math.cos(ang) * r, z = k.z + Math.sin(ang) * r;
-        if (Math.abs(x) < 280 && Math.abs(z) < 280 && MAP.height(x, z) > 1.5 && !NAV.isBlocked(x, z) && Math.hypot(x - this.zone.x, z - this.zone.z) < this.zone.r * 0.9) {
+        if (Math.abs(x) < 280 && Math.abs(z) < 280 && this.map.height(x, z) > 1.5 && !this.nav.isBlocked(x, z) && Math.hypot(x - this.zone.x, z - this.zone.z) < this.zone.r * 0.9) {
           contract.x = x; contract.z = z;
           break;
         }
@@ -1531,7 +1567,7 @@ export class Match {
   updateGulags(dt) {
     const waiting = this.actors.filter((a) => a.state === ST.GULAG_WAIT && this.time >= a.gulagAt);
     while (waiting.length) {
-      const arena = MAP.gulags.find((g) => !this.gulags.some((x) => x.arena === g));
+      const arena = this.map.gulags.find((g) => !this.gulags.some((x) => x.arena === g));
       if (!arena) break;
       const a = waiting.shift();
       let i = waiting.findIndex((w) => w.squad !== a.squad);
@@ -1583,7 +1619,7 @@ export class Match {
       f.flags = 0;
       f.history.length = 0;
       this.teleport(f, x, y, z, yaw);
-      this.toActor(f, { e: 'gulag', vs: g.fighters[1 - i].name, w: WEAPONS[wid].name, arena: MAP.gulags.indexOf(arena) });
+      this.toActor(f, { e: 'gulag', vs: g.fighters[1 - i].name, w: WEAPONS[wid].name, arena: this.map.gulags.indexOf(arena) });
     });
   }
 
@@ -1613,7 +1649,7 @@ export class Match {
       const z = this.zone;
       const ang = this.rand() * 6.28, r = Math.sqrt(this.rand()) * Math.min(z.r, 220) * 0.6;
       let x = clamp(z.x + Math.cos(ang) * r, -240, 240), zz = clamp(z.z + Math.sin(ang) * r, -240, 240);
-      if (MAP.height(x, zz) < 1) { x = z.x; zz = z.z; }
+      if (this.map.height(x, zz) < 1) { x = z.x; zz = z.z; }
       winner.gulagWins++;
       this.redeploy(winner, x, zz, 140);
       this.toActor(winner, { e: 'announce', text: 'GULAG SURVIVED', sub: 'Redeploying to the fight', voice: 'You earned your freedom. Redeploying.' });
@@ -1626,7 +1662,7 @@ export class Match {
     for (let i = 0; i < 40; i++) {
       const ang = this.rand() * 6.28, d = Math.sqrt(this.rand()) * Math.max(0, Math.min(z.r, 260) - r) * 0.9;
       const x = clamp(z.x + Math.cos(ang) * d, -220, 220), zz = clamp(z.z + Math.sin(ang) * d, -220, 220);
-      if (MAP.height(x, zz) > 1.2 && !NAV.isBlocked(x, zz)) return [x, zz];
+      if (this.map.height(x, zz) > 1.2 && !this.nav.isBlocked(x, zz)) return [x, zz];
     }
     return [z.x, z.z];
   }
@@ -1646,8 +1682,8 @@ export class Match {
         rz.nextBomb = this.time + 1.6;
         const ang = this.rand() * 6.28, d = Math.sqrt(this.rand()) * rz.r;
         const x = rz.x + Math.cos(ang) * d, zz = rz.z + Math.sin(ang) * d;
-        const hit = WORLD.raycast(x, 120, zz, 0, -1, 0, 200);
-        this.strikes.push({ at: this.time + 0.8, x, y: hit ? 120 - hit.t : Math.max(0, MAP.height(x, zz)), z: zz, owner: null, r: 7, dmg: 110, w: 'redzone' });
+        const hit = this.world.raycast(x, 120, zz, 0, -1, 0, 200);
+        this.strikes.push({ at: this.time + 0.8, x, y: hit ? 120 - hit.t : Math.max(0, this.map.height(x, zz)), z: zz, owner: null, r: 7, dmg: 110, w: 'redzone' });
       }
       if (this.time >= rz.until) { this.redZone = null; this.nextRedAt = this.time + (this.variant === 'fast' ? 90 : 180); }
     }
@@ -1656,8 +1692,8 @@ export class Match {
       const z = this.zone;
       const ang = this.rand() * 6.28, d = Math.sqrt(this.rand()) * Math.max(20, Math.min(z.nr || z.r, 200) * 0.75);
       const x = clamp(z.nx + Math.cos(ang) * d, -230, 230), zz = clamp(z.nz + Math.sin(ang) * d, -230, 230);
-      const hit = WORLD.raycast(x, 120, zz, 0, -1, 0, 200);
-      const y = hit ? 120 - hit.t : Math.max(0, MAP.height(x, zz));
+      const hit = this.world.raycast(x, 120, zz, 0, -1, 0, 200);
+      const y = hit ? 120 - hit.t : Math.max(0, this.map.height(x, zz));
       const drop = { id: this.nextDrop++, x, y, z: zz, landAt: this.time + 7, used: new Set() };
       this.drops.push(drop);
       this.emit({ e: 'drop', id: drop.id, p: [r2(x), r2(y), r2(zz)], eta: 7 });
@@ -1729,8 +1765,8 @@ export class Match {
     if (!a.bot && (a.state === ST.FREEFALL || a.state === ST.CHUTE) && this.time - a.lastMoveT > 1.5) {
       const chute = a.state === ST.CHUTE;
       a.vx = 0; a.vz = 0; a.vy = chute ? -10 : -40;
-      WORLD.move(a, dt);
-      if (!chute && a.y - MAP.height(a.x, a.z) < 55) { a.state = ST.CHUTE; this.teleport(a, a.x, a.y, a.z); }
+      this.world.move(a, dt);
+      if (!chute && a.y - this.map.height(a.x, a.z) < 55) { a.state = ST.CHUTE; this.teleport(a, a.x, a.y, a.z); }
       else if (a.onGround || a.y <= 0.1) { a.state = ST.GROUND; a.vx = a.vy = a.vz = 0; this.teleport(a, a.x, Math.max(a.y, 0), a.z); }
     }
     if (this.variant === 'arena' && a.state === ST.GROUND) { a.x = clamp(a.x, -42, 62); a.z = clamp(a.z, -28, 36); }
@@ -1795,13 +1831,13 @@ export class Match {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.fuse -= dt;
-      stepNade(WORLD, p, dt);
+      stepNade(this.world, p, dt);
       if (p.fuse <= 0) {
         this.projectiles.splice(i, 1);
         if (p.kind === 'smoke') { this.smokes ??= []; this.smokes.push({ x:p.x,y:p.y,z:p.z,until:this.time+18 }); this.emit({ e:'smoke', p:[r2(p.x),r2(p.y),r2(p.z)] }); }
         else if (p.kind === 'stun') {
           this.emit({ e:'stun', p:[r2(p.x),r2(p.y),r2(p.z)] });
-          for (const t of this.actors) if (t.squad !== p.owner?.squad && t.state === ST.GROUND && Math.hypot(t.x-p.x,t.z-p.z) < 11 && WORLD.los(p.x,p.y+0.5,p.z,t.x,t.y+1,t.z)) { t.stunnedUntil = this.time + 3.2; this.toActor(t,{e:'stunned'}); }
+          for (const t of this.actors) if (t.squad !== p.owner?.squad && t.state === ST.GROUND && Math.hypot(t.x-p.x,t.z-p.z) < 11 && this.world.los(p.x,p.y+0.5,p.z,t.x,t.y+1,t.z)) { t.stunnedUntil = this.time + 3.2; this.toActor(t,{e:'stunned'}); }
         } else this.explode(p.x, p.y + 0.1, p.z, 7.5, 200, p.owner, 'frag');
       }
     }
@@ -1847,7 +1883,7 @@ export class Match {
       const a = c.actor;
       if (!a) continue;
       const board = [...this.actors].sort((x, y) => y.kills - x.kills || y.damage - x.damage).slice(0, 10).map((x) => [x.name, x.kills, Math.round(x.damage)]);
-      send(c, { t: 'end', win: a.squad === winner, placement: a.squad.placement || 1, squads: this.squads.length, kills: a.kills, damage: Math.round(a.damage), time: Math.round(this.time), winners: winnerNames, board, mvp: board[0]?.[0] ?? null, variant: this.variant, tdmScore: this.tdmScore });
+      send(c, { t: 'end', win: a.squad === winner, placement: a.squad.placement || 1, squads: this.squads.length, kills: a.kills, damage: Math.round(a.damage), time: Math.round(this.time), winners: winnerNames, board, mvp: board[0]?.[0] ?? null, variant: this.variant, mapId: this.mapId, tdmScore: this.tdmScore });
     }
     // players who were waiting for this match go straight into the next lobby
     for (const c of [...this.clients]) if (!c.actor) this.hub.join(c, c.joinInfo);
@@ -1952,7 +1988,7 @@ export class Match {
     if (this.pickupAcc > 0.15) { this.pickupAcc = 0; this.autoPickup(); }
     this.updateProjectiles(dt);
     if (this.variant !== 'tdm' && this.variant !== 'arena') { this.updateZone(dt); this.updateMatchEvents(dt); }
-    if (this.variant === 'tdm' || this.variant === 'arena') for (const a of this.actors) if (a.state === ST.DEAD && a.respawnAt && this.time >= a.respawnAt) { a.respawnAt = 0; a.state = ST.GROUND; a.health = PLAYER.maxHealth; a.armor = 100; a.plates = 4; const bx = this.variant === 'arena' ? (a.team ? 48 : -28) : (a.team ? 55 : -35), bz = this.variant === 'arena' ? -8 + ((a.id >> 1) % 4) * 7 : 5 + (a.id % 8) * 4 - 14; this.teleport(a, bx, Math.max(0, MAP.height(bx, bz)) + 0.1, bz); }
+    if (this.variant === 'tdm' || this.variant === 'arena') for (const a of this.actors) if (a.state === ST.DEAD && a.respawnAt && this.time >= a.respawnAt) { a.respawnAt = 0; a.state = ST.GROUND; a.health = PLAYER.maxHealth; a.armor = 100; a.plates = 4; const bx = this.variant === 'arena' ? (a.team ? 48 : -28) : (a.team ? 55 : -35), bz = this.variant === 'arena' ? -8 + ((a.id >> 1) % 4) * 7 : 5 + (a.id % 8) * 4 - 14; this.teleport(a, bx, Math.max(0, this.map.height(bx, bz)) + 0.1, bz); }
     for (const a of this.actors) if (a.token && a.state === ST.DEAD && this.time - a.diedAt > 5 && this.variant !== 'tdm' && this.variant !== 'arena') { a.token = false; a.squad.placement = 0; this.redeploy(a, a.squad.members.find((m)=>m.state===ST.GROUND)?.x ?? this.zone.x, a.squad.members.find((m)=>m.state===ST.GROUND)?.z ?? this.zone.z, 120); this.toActor(a,{e:'redeployed'}); this.toSquad(a.squad,{e:'note',text:`${a.name} used Redeploy Token`,kind:'good'}); }
     this.updateGulags(dt);
     this.updateContracts(dt);

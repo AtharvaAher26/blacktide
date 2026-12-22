@@ -1,7 +1,7 @@
 // What bots do besides shoot: take cover, spend cash, run contracts and call in killstreaks.
 import { ST, PLAYER, SHOP, LOADOUTS } from '../shared/config.js';
 import { rayCar } from '../shared/vehicle.js';
-import { MAP, WORLD, NAV } from './match.js';
+
 
 const VALUE = { pistol: 0, shotgun: 3, smg: 3.2, lmg: 3.8, ar: 4.2, sniper: 3.5 };
 export const value = (w) => (w ? VALUE[w.wid ?? w.id] + w.rarity * 0.6 : -5);
@@ -41,7 +41,7 @@ export const buildingKey = (b) => `bldg:${Math.round(b.x)},${Math.round(b.z)}`;
 
 // can one point be seen from another? cars get in the way too, except the one the target sits in
 export function clearLine(match, fx, fy, fz, tx, ty, tz, targetCar) {
-  if (!WORLD.los(fx, fy, fz, tx, ty, tz)) return false;
+  if (!match.world.los(fx, fy, fz, tx, ty, tz)) return false;
   const dx = tx - fx, dy = ty - fy, dz = tz - fz, l = Math.hypot(dx, dy, dz) || 1;
   for (const c of match.cars) if (c !== targetCar && rayCar(c, fx, fy, fz, dx / l, dy / l, dz / l, l) !== null) return false;
   return true;
@@ -64,8 +64,8 @@ export function findCover(match, a, tx, ty, tz, needPeek) {
     for (let i = 0; i < 12; i++) {
       const angle = phase + (i / 12) * Math.PI * 2 + r;
       const x = a.x + Math.cos(angle) * r, z = a.z + Math.sin(angle) * r;
-      if (NAV.isBlocked(x, z) || !NAV.lineFree(a.x, a.z, x, z)) continue;
-      const y = MAP.height(x, z);
+      if (match.nav.isBlocked(x, z) || !match.nav.lineFree(a.x, a.z, x, z)) continue;
+      const y = match.map.height(x, z);
       if (Math.abs(y - a.y) > 1.2) continue;
       // the whole body has to be out of sight: head, waist and both shoulders
       const span = Math.hypot(tx - x, tz - z) || 1, sx = (-(tz - z) / span) * 0.3, sz = ((tx - x) / span) * 0.3;
@@ -134,7 +134,7 @@ export function errand(match, a, leader) {
       // one shopper per squad (a redeploy run is the exception: whoever can, goes)
       if (urgent || !claimedByMate(match, a, 'buy')) {
         let best = null, bd = urgent ? 230 : 70;
-        for (const b of MAP.buyStations) {
+        for (const b of match.map.buyStations) {
           const d = away(b[0], b[2]);
           if (d < bd && safe(b[0], b[2]) && (urgent || close(b[0], b[2]))) { bd = d; best = b; }
         }

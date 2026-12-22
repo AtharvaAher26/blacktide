@@ -75,7 +75,7 @@ function skyMaterial(night = 0) {
   });
 }
 
-export function createEnvironment(scene, renderer) {
+export function createEnvironment(scene, renderer, theme = null) {
   let nightTarget = nightMode() ? 1 : 0;
   let nightF = nightTarget; // 0 = day, 1 = night; cross-fades on toggle
   const skyMat = skyMaterial(nightF);
@@ -142,12 +142,20 @@ export function createEnvironment(scene, renderer) {
 
   // day <-> night palettes, lerped by nightF every frame
   const P = {
-    horizon: [HORIZON, NIGHT_HORIZON], zenith: [new THREE.Color(0x2f66a8), new THREE.Color(0x060d1e)],
+    horizon: [HORIZON.clone(), NIGHT_HORIZON], zenith: [new THREE.Color(0x2f66a8), new THREE.Color(0x060d1e)],
     sunCol: [new THREE.Color(0xffe0b0), new THREE.Color(0x93b8ff)],
     hemiSky: [new THREE.Color(0xbcd6ff), new THREE.Color(0x2c4470)],
     hemiGround: [new THREE.Color(0x77644c), new THREE.Color(0x10151f)],
     water: [new THREE.Color(0x14424f), new THREE.Color(0x06121f)],
   };
+  let fogBaseDensity = 0.00122;
+  const applyTheme = (th) => {
+    if (!th) return;
+    P.horizon[0].set(th.sky[0]); P.zenith[0].set(th.sky[1]);
+    P.sunCol[0].set(th.sun); P.water[0].set(th.water);
+    fogBaseDensity = th.fog ?? 0.00122;
+  };
+  applyTheme(theme);
   const applyNight = () => {
     const n = nightF;
     skyMat.uniforms.night.value = n;
@@ -176,6 +184,7 @@ export function createEnvironment(scene, renderer) {
     get night() { return nightTarget > 0.5; },
     // env.setNight(true/false): cross-fade + re-bake IBL. Also mirrors the
     // window flag so other code can read window.__blacktideNight.
+    setTheme(th) { applyTheme(th); applyNight(); bakeEnv(nightTarget); },
     setNight(on) {
       const target = on ? 1 : 0;
       if (typeof window !== 'undefined') window.__blacktideNight = !!on;
@@ -215,7 +224,7 @@ export function createEnvironment(scene, renderer) {
       fogBase.lerpColors(P.horizon[0], P.horizon[1], nightF);
       // warm the day haze a little toward the sun tint; night stays blue
       scene.fog.color.copy(fogBase).lerp(warmHaze, 0.16 * (1 - nightF)).lerp(gasFog, gas);
-      scene.fog.density = 0.00122 + nightF * 0.00062 + gas * 0.016;
+      scene.fog.density = fogBaseDensity + nightF * 0.00062 + gas * 0.016;
       // snap the shadow frustum to texels so edges do not shimmer
       const texel = (shadowSpan * 2) / sun.shadow.mapSize.x * 4;
       const fx = Math.round(focus.x / texel) * texel, fz = Math.round(focus.z / texel) * texel;
@@ -241,13 +250,21 @@ function groundTexture(map) {
       const h = map.height(x, z);
       const slope = Math.abs(map.height(x + 2, z) - h) + Math.abs(map.height(x, z + 2) - h);
       const n1 = fbm(x / 38, z / 38, 11, 3), n2 = fbm(x / 9, z / 9, 23, 2);
-      let r = 72 + n1 * 58, gg = 92 + n1 * 44, b = 42 + n1 * 26;
+      const gt = map.theme?.ground ?? 'green';
+      let r, gg, b;
+      if (gt === 'sand') { r = 188 + n1 * 42; gg = 154 + n1 * 34; b = 96 + n1 * 24; }
+      else if (gt === 'mud') { r = 84 + n1 * 34; gg = 78 + n1 * 28; b = 54 + n1 * 18; }
+      else if (gt === 'urban') { r = 86 + n1 * 30; gg = 94 + n1 * 28; b = 66 + n1 * 20; }
+      else { r = 72 + n1 * 58; gg = 92 + n1 * 44; b = 42 + n1 * 26; }
       const dirt = Math.max(0, Math.min(1, (fbm(x / 26 + 5, z / 26, 31, 3) - 0.52) * 6));
-      r += (128 - r) * dirt; gg += (105 - gg) * dirt; b += (74 - b) * dirt;
+      const dc = gt === 'sand' ? [168, 132, 80] : gt === 'mud' ? [74, 60, 42] : [128, 105, 74];
+      r += (dc[0] - r) * dirt; gg += (dc[1] - gg) * dirt; b += (dc[2] - b) * dirt;
       const rock = Math.max(0, Math.min(1, (slope - 1.1) * 1.3));
-      r += (112 - r) * rock; gg += (108 - gg) * rock; b += (100 - b) * rock;
-      const sand = Math.max(0, Math.min(1, (1.7 - h) * 1.6));
-      r += (176 - r) * sand; gg += (157 - gg) * sand; b += (112 - b) * sand;
+      const rc = gt === 'sand' ? [168, 138, 96] : [112, 108, 100];
+      r += (rc[0] - r) * rock; gg += (rc[1] - gg) * rock; b += (rc[2] - b) * rock;
+      const sandH = gt === 'sand' ? 30 : 1.7;
+      const sand = Math.max(0, Math.min(1, (sandH - h) * (gt === 'sand' ? 0.08 : 1.6)));
+      r += (198 - r) * sand; gg += (170 - gg) * sand; b += (116 - b) * sand;
       const v = (n2 - 0.4) * 34 + (noise2(x * 1.7, z * 1.7, 5) - 0.5) * 16;
       const i = (py * 640 + px) * 4;
       img.data[i] = r + v;
@@ -288,8 +305,8 @@ function groundTexture(map) {
       g.stroke();
     }
   };
-  road(9, 'rgba(120,104,76,0.75)');
-  road(6, '#45464a');
+  road(9, map.theme?.ground === 'sand' ? 'rgba(176,146,96,0.8)' : 'rgba(120,104,76,0.75)');
+  road(6, map.theme?.ground === 'sand' ? '#8a7350' : map.theme?.ground === 'mud' ? '#4a443c' : '#45464a');
   road(0.22, 'rgba(225,205,120,0.8)', [3 * K, 4 * K]);
   g.setLineDash([]);
   for (const f of map.footprints) {
@@ -603,15 +620,36 @@ function buildVegetation(map) {
     ...[[1.95, 0, 4.9, 0, 0x4a6b31], [1.4, 1.25, 4.15, 0.4, 0x557a38], [1.45, -1.05, 4.45, -0.6, 0x43622c], [1.25, 0.2, 6.15, 0.3, 0x5d823c],
       [1.05, -0.7, 5.6, 0.85, 0x4f7234], [1.0, 0.95, 5.5, -0.8, 0x46652e], [0.9, 0.1, 3.7, -1.05, 0x517539]].map(([r, x, y, z, c]) => paintGeo(lumpy(r, 1, 0.55, rnd).translate(x, y, z), c, 0.35, rnd)),
   ]);
+  const palm = mergeGeometries([
+    paintGeo(new THREE.CylinderGeometry(0.13, 0.24, 5.6, 7).translate(0, 2.8, 0), 0x8a6f4d, 0.3, rnd),
+    ...Array.from({ length: 8 }, (_, i) => {
+      const a = (i / 8) * Math.PI * 2;
+      const frond = new THREE.ConeGeometry(0.32, 3.4, 5);
+      frond.translate(0, 1.7, 0); frond.rotateX(1.95); frond.rotateY(a); frond.translate(0, 5.9, 0);
+      return paintGeo(frond, i % 2 ? 0x4d7a35 : 0x5d8a3c, 0.3, rnd);
+    }),
+    paintGeo(lumpy(0.42, 0, 0.4, rnd).translate(0, 5.55, 0), 0x6b5a34, 0.3, rnd),
+  ]);
+  const dead = mergeGeometries([
+    paintGeo(new THREE.CylinderGeometry(0.1, 0.34, 5.2, 7).translate(0, 2.6, 0), 0x3d332a, 0.35, rnd),
+    ...[[0.9, 3.6, 0.4, 2.4], [-1.0, 4.1, -0.3, 2.0], [0.5, 4.7, -0.7, 1.7], [-0.6, 3.1, 0.8, 1.6]].map(([x, y, z, l]) => {
+      const br = new THREE.CylinderGeometry(0.03, 0.1, l, 5);
+      br.translate(0, l / 2, 0); br.rotateZ(x > 0 ? -0.85 : 0.85); br.rotateY(z * 2); br.translate(0, y, 0);
+      return paintGeo(br, 0x463a2f, 0.35, rnd);
+    }),
+  ]);
   instanced(pine, map.trees.filter((t) => t.t === 0), place);
   instanced(broad, map.trees.filter((t) => t.t === 1), place);
+  instanced(palm, map.trees.filter((t) => t.t === 2), place);
+  instanced(dead, map.trees.filter((t) => t.t === 3), place);
   const rock = paintGeo(lumpy(1, 1, 0.55, rnd).scale(1.05, 0.82, 1.05), 0x7d7a73, 0.28, rnd);
   instanced(rock, map.rocks, (t, d) => {
     d.position.set(t.x, t.y + t.s * 0.12, t.z);
     d.rotation.set(0, t.a, 0);
     d.scale.setScalar(t.s);
   });
-  const bush = mergeGeometries([[0.68, 0, 0.38, 0], [0.5, 0.55, 0.27, 0.22], [0.48, -0.45, 0.27, -0.32], [0.42, 0.05, 0.62, -0.15], [0.38, -0.15, 0.3, 0.5]].map(([r, x, y, z]) => paintGeo(lumpy(r * 1.08, 0, 0.7, rnd).translate(x, y, z), 0x4c6a30, 0.45, rnd)));
+  const bushCol = map.theme?.ground === 'sand' ? 0x8a7a42 : map.theme?.ground === 'mud' ? 0x55502f : 0x4c6a30;
+  const bush = mergeGeometries([[0.68, 0, 0.38, 0], [0.5, 0.55, 0.27, 0.22], [0.48, -0.45, 0.27, -0.32], [0.42, 0.05, 0.62, -0.15], [0.38, -0.15, 0.3, 0.5]].map(([r, x, y, z]) => paintGeo(lumpy(r * 1.08, 0, 0.7, rnd).translate(x, y, z), bushCol, 0.45, rnd)));
   instanced(bush, map.bushes, place, false);
   return group;
 }
@@ -684,7 +722,7 @@ function createGrass(map) {
           const y = map.height(x, z);
           if (y < 1.6) continue;
           const patch = fbm(x / 14, z / 14, 41, 2);
-          if (patch < 0.3) continue;
+          if (patch < 0.3 + (1 - (map.theme?.grass ?? 1)) * 0.45) continue;
           const p = map.pois.find((q) => Math.hypot(x - q.x, z - q.z) < q.r * 0.8);
           if (p && h1 < sparse[p.id]) continue;
           dummy.position.set(x, y - 0.04, z);
@@ -695,7 +733,10 @@ function createGrass(map) {
           mesh.setMatrixAt(n, dummy.matrix);
           const k = 0.75 + h2 * 0.5;
           const dry = Math.max(0, patch - 0.62) * 0.35;
-          mesh.setColorAt(n, color.setRGB(0.14 * k + patch * 0.05 + dry, 0.21 * k + patch * 0.025 + dry * 0.55, 0.055 * k));
+          const gt2 = map.theme?.ground;
+          if (gt2 === 'sand') mesh.setColorAt(n, color.setRGB(0.42 * k, 0.34 * k, 0.16 * k));
+          else if (gt2 === 'mud') mesh.setColorAt(n, color.setRGB(0.2 * k, 0.19 * k, 0.1 * k));
+          else mesh.setColorAt(n, color.setRGB(0.14 * k + patch * 0.05 + dry, 0.21 * k + patch * 0.025 + dry * 0.55, 0.055 * k));
           n++;
         }
       }
@@ -706,14 +747,54 @@ function createGrass(map) {
   };
 }
 
+function buildWindows(map) {
+  const wins = map.windows ?? [];
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: 0x9fc8dc, transparent: true, opacity: 0.32, roughness: 0.08, metalness: 0.1,
+    envMapIntensity: 1.6, depthWrite: false, side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, wins.length));
+  const dummy = new THREE.Object3D();
+  const place = (w, hide) => {
+    dummy.position.set(w.cx, w.cy, w.cz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(hide ? 0.0001 : Math.max(0.05, w.x1 - w.x0), hide ? 0.0001 : w.y1 - w.y0, hide ? 0.0001 : Math.max(0.05, w.z1 - w.z0));
+    dummy.updateMatrix();
+    mesh.setMatrixAt(w.id, dummy.matrix);
+  };
+  for (const w of wins) place(w, false);
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.renderOrder = 3;
+  return {
+    mesh,
+    break(id) { const w = wins[id]; if (w) { place(w, true); mesh.instanceMatrix.needsUpdate = true; } },
+    sync(broken) { for (const w of wins) place(w, broken?.includes?.(w.id)); mesh.instanceMatrix.needsUpdate = true; },
+  };
+}
+
 export function buildWorld(scene, map) {
   const mats = createMaterials();
   const groundCanvas = groundTexture(map);
-  scene.add(buildTerrain(map, groundCanvas));
-  scene.add(buildStructures(map, mats));
-  scene.add(buildParkedCars(map));
-  scene.add(buildVegetation(map));
+  const group = new THREE.Group();
+  group.add(buildTerrain(map, groundCanvas));
+  group.add(buildStructures(map, mats));
+  const windows = buildWindows(map);
+  group.add(windows.mesh);
+  group.add(buildParkedCars(map));
+  group.add(buildVegetation(map));
   const grass = createGrass(map);
-  scene.add(grass.mesh);
-  return { grass, groundCanvas, mats };
+  group.add(grass.mesh);
+  scene.add(group);
+  const dispose = () => {
+    scene.remove(group);
+    group.traverse((o) => {
+      o.geometry?.dispose?.();
+      const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+      for (const m of ms) { for (const k of ['map', 'bumpMap', 'roughnessMap', 'normalMap']) m[k]?.dispose?.(); m.dispose?.(); }
+    });
+  };
+  return { grass, groundCanvas, mats, group, dispose, windows };
 }

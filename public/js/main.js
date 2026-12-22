@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { ST, PLAYER, WEAPONS, AMMO_TYPES, RARITY, STREAKS, ATTACHMENTS } from '../../shared/config.js';
-import { generateMap } from '../../shared/map.js';
+import { generateMap, MAPS } from '../../shared/map.js';
 import { World } from '../../shared/physics.js';
 import { buildWorld, createEnvironment } from './scene.js';
 import { Soldier, loadRig } from './models.js';
@@ -37,8 +37,9 @@ const store = {
   set(v) { try { localStorage.setItem('blacktide', JSON.stringify(v)); } catch { /* storage can be blocked */ } },
 };
 const params = new URLSearchParams(location.search);
-const settings = { name: '', mode: 'solo', diff: 'regular', variant: 'br', room: '', quality: 'auto', sens: 1, vol: 0.7, voice: true, fov: 72, colorblind: false, ...store.get() };
-for (const k of ['room', 'mode', 'diff', 'quality', 'name', 'variant']) if (params.has(k)) settings[k] = params.get(k);
+const settings = { name: '', mode: 'solo', diff: 'regular', variant: 'br', mapId: 'kestrel', room: '', quality: 'auto', sens: 1, vol: 0.7, voice: true, fov: 72, colorblind: false, ...store.get() };
+for (const k of ['room', 'mode', 'diff', 'quality', 'name', 'variant', 'mapId']) if (params.has(k)) settings[k] = params.get(k);
+if (!MAPS[settings.mapId]) settings.mapId = 'kestrel';
 if (!settings.name) settings.name = 'Operator' + Math.floor(100 + Math.random() * 900);
 const save = () => store.set(settings);
 
@@ -66,9 +67,9 @@ async function boot() {
   camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.08, 1900);
   camera.rotation.order = 'YXZ';
 
-  map = generateMap();
+  map = generateMap(settings.mapId);
   world = new World(map);
-  env = createEnvironment(scene, renderer);
+  env = createEnvironment(scene, renderer, map.theme);
   built = buildWorld(scene, map);
   effects = new Effects(scene);
   cars = new Cars(scene, map, world, effects);
@@ -88,7 +89,7 @@ async function boot() {
   bindMenus();
   setScreen('menu');
   $('loading').classList.add('hidden');
-  window.__bt = { G, gun, local, entities, cars, effects, input, camera, settings, send, renderer, sound };
+  window.__bt = { G, gun, local, entities, cars, effects, input, camera, settings, send, renderer, sound, map, setMap };
   requestAnimationFrame(frame);
 }
 
@@ -166,6 +167,27 @@ function resize() {
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(innerWidth, innerHeight);
   }
+}
+
+// Rebuild the world for a different selectable map (menu preview + adopt
+// the room's map on lobby/start so squadmates always see the same island).
+function setMap(mapId) {
+  if (!MAPS[mapId]) mapId = 'kestrel';
+  const label = MAPS[mapId].name;
+  for (const id of ['servermap', 'kickermap']) { const el = $(id); if (el) el.textContent = label; }
+  const dm = $('deploymap'); if (dm) dm.textContent = 'ENTER ' + label;
+  if (map?.mapId === mapId) return;
+  built?.dispose?.();
+  map = generateMap(mapId);
+  world = new World(map);
+  built = buildWorld(scene, map);
+  env?.setTheme?.(map.theme);
+  if (local) local.world = world;
+  hud?.setMap?.(map, built.groundCanvas);
+  entities?.setMap?.(map, world);
+  cars?.setMap?.(map, world);
+  applyQuality(level);
+  if (window.__bt) { window.__bt.map = map; }
 }
 
 // ---------- networking ----------
@@ -292,10 +314,11 @@ async function deploy(fresh = false) {
   settings.room = $('room').value.trim().toLowerCase();
   save();
   try { await connect(); } catch (err) { $('menuerr').textContent = err.message; return; }
-  send({ t: 'join', name: settings.name, room: settings.room, mode: settings.mode, diff: settings.diff, variant: settings.variant, fresh });
+  send({ t: 'join', name: settings.name, room: settings.room, mode: settings.mode, diff: settings.diff, variant: settings.variant, mapId: settings.mapId, fresh });
 }
 
 function onLobby(m) {
+  if (m.mapId) { settings.mapId = m.mapId; setMap(m.mapId); }
   G.lobby = m;
   G.busy = false;
   if (G.screen !== 'lobby') {
@@ -336,6 +359,8 @@ function bindMenus() {
   };
   seg('mode', 'mode');
   seg('variant', 'variant');
+  seg('mapsel', 'mapId', (v) => setMap(v));
+  setMap(settings.mapId);
   seg('diff', 'diff');
   seg('quality', 'quality', (v) => applyQuality(v === 'auto' ? autoLevel() : { high: 2, medium: 1, low: 0 }[v] ?? 2));
   $('name').value = settings.name;
@@ -351,7 +376,7 @@ function bindMenus() {
     const url = new URL(location.href);
     url.search = '';
     const l = G.lobby;
-    if (l) for (const [k, v] of [['room', l.room], ['mode', l.mode], ['diff', l.diff], ['variant', l.variant ?? 'br']]) url.searchParams.set(k, v);
+    if (l) for (const [k, v] of [['room', l.room], ['mode', l.mode], ['diff', l.diff], ['variant', l.variant ?? 'br'], ['mapId', l.mapId ?? 'kestrel']]) url.searchParams.set(k, v);
     const field = $('invite');
     field.value = url.toString();
     field.classList.remove('hidden');
@@ -451,12 +476,17 @@ function startGame(m) {
   G.squadId = m.squad;
   G.plane = m.plane;
   G.variant = m.variant ?? 'br';
+  G.mapId = m.mapId ?? settings.mapId;
+  settings.mapId = G.mapId;
+  setMap(G.mapId);
   window.__blacktideNight = G.variant === 'night';
   env?.setNight?.(window.__blacktideNight);
   G.offset = m.time - now();
   Object.assign(G, { car: null, camIdle: 0, carYaw: 0, carHit: 0, me: null, squad: [], zone: null, contract: null, gul: null, view: null, uav: null, pings: [], dead: false, targeting: null, holding: null, interaction: null, deathPos: null, pendingFall: 0, placement: 0, specIdx: -1, lockHintT: 0 });
   Object.assign(gun, { key: '', id: null, ammo: 0, reloadUntil: 0, lastShot: -9, nextShot: 0, lockCurUntil: 0, kick: 0, kickYaw: 0 });
   entities.reset(m);
+  for (const id of m.brokenWindows ?? []) world.breakWindow(id);
+  built.windows.sync(m.brokenWindows ?? []);
   effects.clear();
   cars.reset(m.cars);
   hud.reset();
@@ -481,9 +511,9 @@ function startGame(m) {
   setScreen('game');
   if (m.resumed) hud.announce('RECONNECTED', 'You are back in the fight');
   else {
-    hud.announce(G.variant === 'arena' ? 'ARENA 4V4' : G.variant === 'tdm' ? 'DOWNTOWN TDM' : G.variant === 'night' ? 'KESTREL ISLAND — NIGHT' : G.variant === 'fast' ? 'FAST MATCH — 24 OPERATORS' : 'KESTREL ISLAND', G.variant === 'arena' ? 'First team to 30 kills · respawn rounds' : G.variant === 'tdm' ? 'First team to 50 kills' : 'Press SPACE to jump · M for the map');
-    sound.say('Welcome to Kestrel Island. Jump when ready.');
-    setTimeout(() => hud.announce('TIP', 'Z ping · 5-8 quick chat · Downtown has best loot'), 45000);
+    hud.announce(G.variant === 'arena' ? 'ARENA 4V4' : G.variant === 'tdm' ? 'DOWNTOWN TDM' : G.variant === 'night' ? (MAPS[G.mapId]?.name ?? 'KESTREL ISLAND') + ' — NIGHT' : G.variant === 'fast' ? 'FAST MATCH — 24 OPERATORS' : (MAPS[G.mapId]?.name ?? 'KESTREL ISLAND'), G.variant === 'arena' ? 'First team to 30 kills · respawn rounds' : G.variant === 'tdm' ? 'First team to 50 kills' : 'Press SPACE to jump · M for the map');
+    sound.say('Welcome to ' + (MAPS[G.mapId]?.name ?? 'Kestrel Island') + '. Jump when ready.');
+    setTimeout(() => hud.announce('TIP', 'Z ping · 5-8 quick chat · ' + (map.pois[1]?.name ?? 'Downtown') + ' has best loot'), 45000);
   }
   input.lock();
 }
@@ -560,6 +590,7 @@ function onEvent(e) {
   switch (e.e) {
     case 'loot+': entities.addLoot(e.l); break;
     case 'loot-': entities.removeLoot(e.id); break;
+    case 'window': world.breakWindow(e.id); built.windows.break(e.id); effects.glassShards(vec(e.p)); sound.glass({ x: e.p[0], z: e.p[2] }); break;
     case 'barrel': entities.removeBarrel(e.id); effects.explosion(vec(e.p), 6, camera.position); sound.explosion({ x: e.p[0], z: e.p[2] }); break;
     case 'crate': entities.openCrate(e.id); break;
     case 'roster': entities.addRoster(e.r); break;
@@ -1205,7 +1236,7 @@ function updateHud(dt, t, inGas, firstPerson) {
   let drop = '';
   const alt = Math.max(0, Math.round(b.y - Math.max(0, map.height(b.x, b.z))));
   const jumpWord = input.touchMode ? 'TAP JUMP' : 'SPACE';
-  if (s === ST.PLANE) drop = (t + G.offset) / G.plane.dur > 0.08 ? `<big>${jumpWord}</big>TO JUMP` : 'APPROACHING KESTREL ISLAND';
+  if (s === ST.PLANE) drop = (t + G.offset) / G.plane.dur > 0.08 ? `<big>${jumpWord}</big>TO JUMP` : 'APPROACHING ' + (MAPS[G.mapId]?.name ?? 'KESTREL ISLAND');
   else if (s === ST.FREEFALL) drop = `<big>${alt} m</big>${alt < 175 ? `${jumpWord} OPENS THE CHUTE` : 'LOOK DOWN TO DIVE'}`;
   else if (s === ST.CHUTE) drop = `<big>${alt} m</big>`;
   else if (s === ST.DOWNED) drop = `DOWNED · ${me.downHp}`;

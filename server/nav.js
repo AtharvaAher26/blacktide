@@ -13,6 +13,7 @@ export class Nav {
     }
     const e = 0.45; // wall (0.3) + 2e > 1 m cell: a wall can never fall between cell centres and vanish from nav
     for (const b of map.boxes) {
+      if (b.mat === 'windowglass') continue; // sill wall below already blocks the cell
       if (b.x0 > HALF || b.z0 > HALF) continue;
       for (let iz = cellOf(b.z0 - e); iz <= cellOf(b.z1 + e); iz++) {
         for (let ix = cellOf(b.x0 - e); ix <= cellOf(b.x1 + e); ix++) {

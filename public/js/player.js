@@ -54,6 +54,7 @@ export class LocalPlayer {
     const cands = [];
     for (const c of w.query(px - 0.15, pz - 0.15, px + 0.15, pz + 0.15, [])) {
       if (px + 0.15 < c.x0 || px - 0.15 > c.x1 || pz + 0.15 < c.z0 || pz - 0.15 > c.z1) continue;
+      if (c.mat === 'windowglass') continue; // vault the sill under a broken window, not the pane
       if (c.y1 > b.y + 0.55 && c.y1 < b.y + 2.75 && c.y0 < b.y + 2.3) cands.push(c);
     }
     cands.sort((a, c) => c.y1 - a.y1);

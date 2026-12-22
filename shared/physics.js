@@ -11,6 +11,7 @@ export class World {
   constructor(map) {
     this.map = map;
     this.boxes = map.boxes;
+    this.brokenWindows = new Set();
     this.grid = new Map();
     this.stamps = new Uint32Array(this.boxes.length);
     this.stamp = 1;
@@ -41,7 +42,9 @@ export class World {
           const i = c[j];
           if (this.stamps[i] === s) continue;
           this.stamps[i] = s;
-          out.push(this.boxes[i]);
+          const b = this.boxes[i];
+          if (b.windowId !== undefined && this.brokenWindows.has(b.windowId)) continue;
+          out.push(b);
         }
       }
     }
@@ -207,6 +210,7 @@ export class World {
           const i = c[j];
           if (this.stamps[i] === s) continue;
           this.stamps[i] = s;
+          if (this.boxes[i].mat === 'windowglass') continue; // transparent: sight/bullets pass, fire code breaks it
           if (this._rayBox(this.boxes[i], ox, oy, oz, ix, iy, iz, best, hit)) {
             best = hit.t;
             found = { axis: hit.axis, box: hit.box };
@@ -228,6 +232,20 @@ export class World {
       if (tt !== null && tt < best) res = { t: tt, nx: 0, ny: 1, nz: 0, mat: 'ground' };
     }
     return res;
+  }
+
+  breakWindow(id) { this.brokenWindows.add(id); }
+  // nearest intact window pane along a ray, or null
+  windowHit(ox, oy, oz, dx, dy, dz, maxD) {
+    const ix = 1 / (dx || 1e-9), iy = 1 / (dy || 1e-9), iz = 1 / (dz || 1e-9);
+    let best = maxD, found = null;
+    const hit = {};
+    for (const w of this.map.windows ?? []) {
+      if (this.brokenWindows.has(w.id)) continue;
+      if (Math.abs(w.cx - ox) > maxD + 2 || Math.abs(w.cz - oz) > maxD + 2) continue;
+      if (this._rayBox(w, ox, oy, oz, ix, iy, iz, best, hit)) { best = hit.t; found = w; }
+    }
+    return found ? { t: best, window: found } : null;
   }
 
   // Line of sight between two points.
