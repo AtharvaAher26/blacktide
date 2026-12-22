@@ -241,7 +241,14 @@ function farGeometry(palette) {
   const body = new THREE.BufferGeometry();
   body.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   body.setAttribute('color', src.attributes.color);
-  body.setIndex(src.index.clone());
+  // silhouette gear (helmet, carrier, pack, pads) is baked in; small gear detail
+  // (laces, tabs, buckles, MOLLE) is dropped far away where it cannot be seen
+  const keep = rig.gearDetailStart ?? n, idx = [];
+  for (let i = 0; i < src.index.count; i += 3) {
+    const a = src.index.getX(i), b = src.index.getX(i + 1), c = src.index.getX(i + 2);
+    if (a < keep && b < keep && c < keep) idx.push(a, b, c);
+  }
+  body.setIndex(idx);
   body.computeVertexNormals();
   const list = [body];
   for (const part of [rig.guns.ar.geo, rig.guns.ar.mag]) if (part) list.push(part.clone().applyMatrix4(s.gun.matrixWorld));
@@ -299,6 +306,9 @@ export class Soldier {
     this.ads = 0;
     this.twist = 0;
     this.recoil = 0;
+    this.lean = 0; // -1 left .. 1 right (FL.LEANL/LEANR)
+    this.slide = 0; // FL.SLIDE
+    this.reload = 0; // FL.RELOADING
     this.deadT = 0;
   }
 
@@ -315,6 +325,7 @@ export class Soldier {
   setLod(far) {
     if (far && !this.far) {
       this.far = new THREE.Mesh(farGeometry(this.palette), clothMaterial);
+      this.far.castShadow = !!this.shadows;
       this.root.add(this.far);
     }
     if (this.far) this.far.visible = far;
@@ -359,7 +370,8 @@ export class Soldier {
     }
   }
 
-  // state: { state, crouch, sprint, ads, pitch, speed, move (radians away from facing) }
+  // state: { state, crouch, sprint, ads, pitch, speed, move (radians away from facing),
+  //          lean (-1..1), slide, reload }
   pose(dt, s) {
     const air = s.state === 1 || s.state === 2, downed = s.state === 4, ground = !air && !downed;
     this.clock += dt;
@@ -367,6 +379,9 @@ export class Soldier {
     this.crouch = ease(this.crouch, s.crouch && ground ? 1 : 0, 12, dt);
     this.sprint = ease(this.sprint, s.sprint && ground ? 1 : 0, 9, dt);
     this.ads = ease(this.ads, s.ads ? 1 : 0, 12, dt);
+    this.lean = ease(this.lean, ground ? clamp(s.lean ?? 0, -1, 1) : 0, 12, dt);
+    this.slide = ease(this.slide, s.slide && ground ? 1 : 0, 14, dt);
+    this.reload = ease(this.reload, s.reload && ground ? 1 : 0, 10, dt);
     this.recoil = ease(this.recoil, 0, 14, dt);
     // only a sprint uses the run clip (it leaves the ground); slower gaits are stepped in legs()
     let move = s.move ?? 0;
@@ -412,17 +427,24 @@ export class Soldier {
       turnAbout(B.Abdomen, UP, -this.twist);
     }
     const walk = this.moving * (1 - sp);
-    if (c > 0.01 || walk > 0.01) this.legs(c, walk, s);
-    const lean = -(sp * 0.3 + c * 0.2 + this.moving * 0.05);
+    if (c > 0.01 || walk > 0.01 || this.slide > 0.01) this.legs(c, walk, s);
+    // forward hunch from sprint/crouch; a slide throws the spine back instead
+    const lean = -(sp * 0.3 + c * 0.2 + this.moving * 0.05) + this.slide * 0.55;
     turnAbout(B.Abdomen, _right, lean + pitch * 0.35);
-    turnAbout(B.Torso, _right, pitch * 0.25);
+    turnAbout(B.Torso, _right, pitch * 0.25 + this.slide * 0.2);
+    // peek lean: roll the upper body about the facing axis, head partly countered
+    if (Math.abs(this.lean) > 0.01) {
+      turnAbout(B.Abdomen, _fwd, this.lean * 0.22);
+      turnAbout(B.Torso, _fwd, this.lean * 0.1);
+      turnAbout(B.Head, _fwd, -this.lean * 0.14);
+    }
     // a rifle is shouldered with the left side forward
     const blade = this.gunId && this.gunId !== 'pistol' ? -0.34 * (1 - sp) : 0;
     if (blade) {
       turnAbout(B.Torso, UP, blade);
       turnAbout(B.Head, UP, -blade);
     }
-    turnAbout(B.Head, _right, pitch * 0.35 - lean * 0.8);
+    turnAbout(B.Head, _right, pitch * 0.35 - lean * 0.8 - this.reload * 0.28); // eyes down to the magwell
     if (this.gunId) this.holdGun(pitch);
   }
 
@@ -433,7 +455,9 @@ export class Soldier {
     _dir.copy(_fwd).multiplyScalar(Math.cos(move)).addScaledVector(_right, -Math.sin(move));
     const feet = {};
     for (const [n, side] of SIDES) {
-      const stagger = (side < 0 ? 0.22 : -0.3) * c * (1 - this.moving);
+      // crouch stagger; a slide extends the front (left) leg and tucks the other under
+      const stagger = (side < 0 ? 0.22 : -0.3) * c * (1 - this.moving) * (1 - this.slide)
+        + (side < 0 ? 0.62 : -0.12) * this.slide;
       const foot = B['Foot' + n].getWorldPosition(new V3()).addScaledVector(_fwd, stagger).addScaledVector(_right, side * 0.04 * c);
       if (walk > 0.01) {
         const k = (this.gait + (side < 0 ? 0 : 0.5)) % 1;
@@ -448,7 +472,7 @@ export class Soldier {
       feet[n] = foot;
     }
     const bob = Math.cos(this.gait * Math.PI * 4) * 0.022 * walk;
-    B.Body.position.y -= (c * 0.42 + 0.05 * walk - bob) / (100 * rig.scale);
+    B.Body.position.y -= (c * 0.42 + this.slide * 0.14 + 0.05 * walk - bob) / (100 * rig.scale);
     this.root.updateMatrixWorld(true);
     for (const [n] of SIDES) {
       const upper = B['UpperLeg' + n], lower = B['LowerLeg' + n], foot = B['Foot' + n];
@@ -474,8 +498,12 @@ export class Soldier {
     mix(H.hip, H.aim, this.ads);
     _off.lerp(_a.set(...H.run), sp);
     _off.z += this.recoil * 0.045;
+    _off.x += this.lean * 0.12; // rifle follows the peek
+    _off.y -= this.reload * 0.05;
+    _off.z += this.reload * 0.05; // pulled in to the chest while reloading
     this.gun.position.copy(_off).applyEuler(_e.set(pitch, 0, 0)).add(_mid);
-    this.gun.rotation.set(pitch + sp * 0.5 + this.recoil * 0.07, sp * 0.95, 0, 'YXZ');
+    // reload: muzzle up, magwell canted toward the support hand
+    this.gun.rotation.set(pitch + sp * 0.5 + this.recoil * 0.07 + this.reload * 0.38, sp * 0.95, -this.lean * 0.16 + this.reload * 0.45, 'YXZ');
     this.gun.updateMatrixWorld(true);
     this.gun.getWorldQuaternion(_q);
     // right hand on the grip, elbow out and down
@@ -483,11 +511,17 @@ export class Soldier {
     R.localToWorld(_pole.set(_sr.x + 0.45, _sr.y - 0.5, _sr.z + 0.15));
     solveLimb(B.UpperArmR, B.LowerArmR, rig.palm.R, _a, _pole);
     rollTo(B.LowerArmR, rig.palm.R, rig.thumb.R, _want.set(-0.25, 1, -0.45).normalize().applyQuaternion(_q));
-    // left hand under the fore-end
+    // left hand under the fore-end; while reloading it works the magazine instead,
+    // dipping to the carrier pouches and back up to the magwell
     _b.copy(gun.fore);
     if (pistol) _b.x -= 0.03, (_b.y -= 0.008);
     else _b.y -= 0.028, (_b.x -= 0.012);
     this.gun.localToWorld(_b);
+    if (this.reload > 0.01) {
+      const dip = 0.5 + 0.5 * Math.sin(this.clock * 6.5);
+      this.gun.localToWorld(_a.set(-0.03, -0.17 - dip * 0.13, -0.04 + dip * 0.05));
+      _b.lerp(_a, this.reload);
+    }
     R.localToWorld(_pole.set(_sl.x - 0.3, _sl.y - 0.65, _sl.z - 0.05));
     solveLimb(B.UpperArmL, B.LowerArmL, rig.palm.L, _b, _pole);
     rollTo(B.LowerArmL, rig.palm.L, rig.thumb.L, _want.set(-0.3, 0.45, -0.85).normalize().applyQuaternion(_q));

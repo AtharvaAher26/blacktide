@@ -235,12 +235,15 @@ export class Entities {
       const dist = Math.hypot(x - cam.x, y - cam.y, z - cam.z);
       s.root.visible = dist < 340 && !(a.flags & FL.VEHICLE); // riders are behind the bodywork
       const crouch = !!(a.flags & (FL.CROUCH | FL.SLIDE));
+      const lean = (a.flags & FL.LEANR ? 1 : 0) - (a.flags & FL.LEANL ? 1 : 0);
       // beyond ~80 m (more through a scope) a soldier is drawn as one baked mesh
       const far = a.state === ST.GROUND && dist * this.lodScale > 80;
       s.setLod(far);
-      if (far) s.far.scale.y = crouch ? 0.72 : 1;
-      else if (dist <= 130 || (this.frame + a.id) % 3 === 0) {
-        s.pose(dist > 130 ? dt * 3 : dt, { state: a.state, crouch, sprint: !!(a.flags & FL.SPRINT), ads: !!(a.flags & FL.ADS), pitch: a.pitch, speed: a.speed, move: a.move });
+      if (far) {
+        s.far.scale.y = crouch ? 0.72 : 1;
+        s.far.rotation.z = -lean * 0.16;
+      } else if (dist <= 130 || (this.frame + a.id) % 3 === 0) {
+        s.pose(dist > 130 ? dt * 3 : dt, { state: a.state, crouch, sprint: !!(a.flags & FL.SPRINT), ads: !!(a.flags & FL.ADS), pitch: a.pitch, speed: a.speed, move: a.move, lean, slide: !!(a.flags & FL.SLIDE), reload: !!(a.flags & FL.RELOADING) });
       }
       const shadows = dist < 60;
       if (s.shadows !== shadows) {

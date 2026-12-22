@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { ST, PLAYER, WEAPONS, AMMO_TYPES, RARITY, STREAKS, ATTACHMENTS } from '../../shared/config.js';
 import { generateMap } from '../../shared/map.js';
 import { World } from '../../shared/physics.js';
@@ -58,7 +59,7 @@ async function boot() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.domElement.tabIndex = 0;
   $('game').append(renderer.domElement);
   scene = new THREE.Scene();
@@ -80,22 +81,66 @@ async function boot() {
   entities = new Entities(scene, map, world, effects, sound);
   vm = new ViewModel(scene.environment);
 
-  const low = matchMedia('(pointer: coarse)').matches || (navigator.hardwareConcurrency || 8) <= 4;
-  applyQuality(settings.quality === 'auto' ? (low ? 1 : 2) : { high: 2, medium: 1, low: 0 }[settings.quality] ?? 2);
+  applyQuality(settings.quality === 'auto' ? autoLevel() : { high: 2, medium: 1, low: 0 }[settings.quality] ?? 2);
   addEventListener('resize', resize);
+  addEventListener('orientationchange', () => setTimeout(resize, 60));
+  window.visualViewport?.addEventListener('resize', resize);
   bindMenus();
-  if (matchMedia('(pointer: coarse)').matches) $('menuerr').textContent = 'BLACKTIDE needs a keyboard and mouse.';
   setScreen('menu');
   $('loading').classList.add('hidden');
   window.__bt = { G, gun, local, entities, cars, effects, input, camera, settings, send, renderer, sound };
   requestAnimationFrame(frame);
 }
 
+// High-only colour grade (linear HDR, before OutputPass tone mapping):
+// gentle saturation lift, warm highlights / cool shadows split-tone and a
+// vignette. One full-screen pass, no extra render targets.
+const GRADE_SHADER = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse; varying vec2 vUv;
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+      c.rgb = mix(vec3(lum), c.rgb, 1.08);
+      c.rgb = mix(c.rgb, c.rgb * vec3(1.045, 1.0, 0.93), smoothstep(0.35, 0.95, lum) * 0.5);
+      c.rgb = mix(c.rgb, c.rgb * vec3(0.93, 0.98, 1.07), (1.0 - smoothstep(0.0, 0.35, lum)) * 0.45);
+      float d = distance(vUv, vec2(0.5));
+      c.rgb *= 1.0 - 0.34 * smoothstep(0.52, 0.98, d);
+      gl_FragColor = c;
+    }`,
+};
+
+// AUTO: coarse-pointer phones get medium (low on weak hardware), desktops high
+function autoLevel() {
+  const cores = navigator.hardwareConcurrency || 8;
+  if (matchMedia('(pointer: coarse)').matches) return (navigator.deviceMemory ?? 8) <= 3 || cores <= 4 ? 0 : 1;
+  return cores <= 4 ? 1 : 2;
+}
+
 function applyQuality(q) {
   level = q;
-  renderer.setPixelRatio(q === 2 ? Math.min(devicePixelRatio, 1.6) : q === 1 ? Math.min(devicePixelRatio, 1) : 0.7);
-  env.setShadows(q === 2 ? 2048 : q === 1 ? 1024 : 0);
+  const cap = matchMedia('(pointer: coarse)').matches ? [0.75, 1, 1.25][q] : [0.7, 1, 1.6][q];
+  renderer.setPixelRatio(Math.min(devicePixelRatio, cap));
+  // high: 4096 shadow map over a tighter frustum (~2.3cm texels);
+  // medium keeps a real shadow map but smaller; low drops shadows entirely
+  env.setShadows(q === 2 ? 4096 : q === 1 ? 1536 : 0, q === 2 ? 47 : 55);
   built.grass.setRadius(q === 2 ? 46 : q === 1 ? 30 : 0);
+  // anisotropy by quality across every live texture (ground, buildings,
+  // water, models) — grazing-angle ground/walls stay sharp on high
+  const aniso = Math.min(q === 2 ? 16 : q === 1 ? 8 : 4, renderer.capabilities.getMaxAnisotropy());
+  for (const root of [scene, vm.scene]) {
+    root.traverse((o) => {
+      const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+      for (const m of mats) {
+        for (const slot of ['map', 'bumpMap', 'roughnessMap', 'normalMap']) {
+          const t = m[slot];
+          if (t && t.anisotropy !== aniso) { t.anisotropy = aniso; t.needsUpdate = true; }
+        }
+      }
+    });
+  }
   if (q === 2 && !composer) {
     const target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
     composer = new EffectComposer(renderer, target);
@@ -104,7 +149,9 @@ function applyQuality(q) {
     vmPass.clear = false;
     vmPass.clearDepth = true;
     composer.addPass(vmPass);
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.32, 0.45, 0.92));
+    // threshold below the sun disc / muzzle flash / glints, above lit walls
+    composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.38, 0.55, 0.85));
+    composer.addPass(new ShaderPass(GRADE_SHADER));
     composer.addPass(new OutputPass());
   }
   resize();
@@ -288,9 +335,9 @@ function bindMenus() {
     paint();
   };
   seg('mode', 'mode');
-  if (document.querySelector('[data-seg="variant"]')) seg('variant', 'variant');
+  seg('variant', 'variant');
   seg('diff', 'diff');
-  seg('quality', 'quality', (v) => applyQuality({ high: 2, medium: 1, low: 0 }[v] ?? 2));
+  seg('quality', 'quality', (v) => applyQuality(v === 'auto' ? autoLevel() : { high: 2, medium: 1, low: 0 }[v] ?? 2));
   $('name').value = settings.name;
   $('room').value = settings.room;
   $('name').addEventListener('change', () => { settings.name = $('name').value.trim() || settings.name; save(); });
@@ -1147,7 +1194,7 @@ function updateHud(dt, t, inGas, firstPerson) {
 
   // contextual prompt and progress bars
   const it = G.dead || G.car ? null : G.interaction; // in a car the hint is in the corner
-  hud.prompt(it && !G.holding && !G.overlay ? `<kbd>F</kbd>${it.label}` : G.targeting ? `Click to call in the ${STREAKS[G.targeting]} · <b>3</b> cancels` : '');
+  hud.prompt(it && !G.holding && !G.overlay ? `<kbd>F</kbd>${it.label}` : G.targeting ? `${input.touchMode ? 'Tap FIRE' : 'Click'} to call in the ${STREAKS[G.targeting]} · <b>3</b> cancels` : '');
   if (s === ST.DOWNED && me.rev > 0) hud.progress(me.revBy ? `${me.revBy} IS REVIVING YOU` : 'REVIVING', me.rev);
   else if (G.holding?.type === 'revive') hud.progress('REVIVING', (t - G.holding.start) / PLAYER.reviveTime);
   else if (gun.reloadUntil && def) hud.progress('RELOADING', (t - gun.reloadStart) / def.reload);
@@ -1157,8 +1204,9 @@ function updateHud(dt, t, inGas, firstPerson) {
   // drop, parachute and gulag banner
   let drop = '';
   const alt = Math.max(0, Math.round(b.y - Math.max(0, map.height(b.x, b.z))));
-  if (s === ST.PLANE) drop = (t + G.offset) / G.plane.dur > 0.08 ? '<big>SPACE</big>TO JUMP' : 'APPROACHING KESTREL ISLAND';
-  else if (s === ST.FREEFALL) drop = `<big>${alt} m</big>${alt < 175 ? 'SPACE OPENS THE CHUTE' : 'LOOK DOWN TO DIVE'}`;
+  const jumpWord = input.touchMode ? 'TAP JUMP' : 'SPACE';
+  if (s === ST.PLANE) drop = (t + G.offset) / G.plane.dur > 0.08 ? `<big>${jumpWord}</big>TO JUMP` : 'APPROACHING KESTREL ISLAND';
+  else if (s === ST.FREEFALL) drop = `<big>${alt} m</big>${alt < 175 ? `${jumpWord} OPENS THE CHUTE` : 'LOOK DOWN TO DIVE'}`;
   else if (s === ST.CHUTE) drop = `<big>${alt} m</big>`;
   else if (s === ST.DOWNED) drop = `DOWNED · ${me.downHp}`;
   else if (s === ST.GULAG && G.gul) {
@@ -1232,7 +1280,7 @@ function updateHud(dt, t, inGas, firstPerson) {
 
   // pointer lock hint (the blocked-frame explanation steps aside after a while)
   if (input.lockFailed) G.lockHintT = (G.lockHintT ?? 0) + dt;
-  const hint = !input.locked && !G.overlay && !G.dead && !(input.lockFailed && G.lockHintT > 14);
+  const hint = !input.touchMode && !input.locked && !G.overlay && !G.dead && !(input.lockFailed && G.lockHintT > 14);
   hud.show('lockhint', hint);
   if (hint) hud.set('lockhint', input.lockFailed ? 'Mouse lock is blocked in this frame: move the mouse or use the arrow keys to look. Open the game in a new tab for full control.' : 'CLICK TO TAKE CONTROL');
 }

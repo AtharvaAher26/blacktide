@@ -19,9 +19,10 @@ export class Input {
     this.onUnlock = null;
     this.edge = 0;
     this.touchMode = false; // true on coarse-pointer devices / first touch
-    this.touchKeys = new Set(); // codes currently held by touch controls
+    this.touchKeys = new Map(); // code -> Set of sources holding it (stick,
+    // sprint toggle, drive pedals…): releasing one source must not clear a
+    // code another control still holds, e.g. stick-forward vs SPRINT toggle
     this.joy = { x: 0, y: 0 }; // -1..1 joystick vector, for HUD/debug
-    this._swapSlot = 1;
 
     const typing = (e) => e.target instanceof HTMLInputElement;
     addEventListener('keydown', (e) => {
@@ -82,18 +83,25 @@ export class Input {
     this.lockFailed = true;
   }
 
-  _setTouch(code, on) {
+  _setTouch(code, on, src = 'btn') {
+    let holders = this.touchKeys.get(code);
     if (on) {
-      if (!this.touchKeys.has(code)) this.pressed.add(code);
-      this.touchKeys.add(code);
-    } else if (this.touchKeys.delete(code)) this.released.add(code);
+      if (!holders) { holders = new Set(); this.touchKeys.set(code, holders); }
+      if (!holders.size) this.pressed.add(code);
+      holders.add(src);
+    } else if (holders?.delete(src) && !holders.size) {
+      this.touchKeys.delete(code);
+      this.released.add(code);
+    }
   }
+  _touchDown(code) { return this.touchKeys.has(code); }
 
   _clearTouch() {
-    for (const code of this.touchKeys) this.released.add(code);
+    for (const code of this.touchKeys.keys()) this.released.add(code);
     this.touchKeys.clear();
     this.joy.x = this.joy.y = 0;
     document.querySelectorAll('#touchui .on').forEach((b) => b.classList.remove('on'));
+    document.getElementById('joy')?.classList.remove('sprinting');
     const knob = document.getElementById('joyknob');
     if (knob) knob.style.transform = '';
   }
@@ -112,7 +120,7 @@ export class Input {
       this._enableTouch();
       if (lookId !== null) return;
       lookId = e.pointerId; lx = e.clientX; ly = e.clientY;
-      look.setPointerCapture(e.pointerId);
+      try { look.setPointerCapture(e.pointerId); } catch { /* synthetic/edge pointers */ }
       e.preventDefault();
     });
     look.addEventListener('pointermove', (e) => {
@@ -136,25 +144,29 @@ export class Input {
       const m = Math.hypot(x, y);
       if (m > 1) { x /= m; y /= m; }
       this.joy.x = x; this.joy.y = y;
-      knob.style.transform = `translate(${x * 38}px, ${y * 38}px)`;
+      const travel = r.width / 2 - knob.offsetWidth / 2 - 4;
+      knob.style.transform = `translate(${x * travel}px, ${y * travel}px)`;
       const T = 0.32;
-      this._setTouch('KeyW', y < -T);
-      this._setTouch('KeyS', y > T);
-      this._setTouch('KeyA', x < -T);
-      this._setTouch('KeyD', x > T);
-      this._setTouch('ShiftLeft', y < -0.92 && Math.abs(x) < 0.55);
+      this._setTouch('KeyW', y < -T, 'joy');
+      this._setTouch('KeyS', y > T, 'joy');
+      this._setTouch('KeyA', x < -T, 'joy');
+      this._setTouch('KeyD', x > T, 'joy');
+      const sprint = y < -0.85 && Math.abs(x) < 0.6;
+      this._setTouch('ShiftLeft', sprint, 'joy');
+      joy.classList.toggle('sprinting', sprint);
     };
     const joyEnd = (e) => {
       if (e.pointerId !== joyId) return;
       joyId = null;
       this.joy.x = this.joy.y = 0;
       knob.style.transform = '';
-      for (const c of ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ShiftLeft']) this._setTouch(c, false);
+      joy.classList.remove('sprinting');
+      for (const c of ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ShiftLeft']) this._setTouch(c, false, 'joy');
     };
     joy.addEventListener('pointerdown', (e) => {
       this._enableTouch();
       joyId = e.pointerId;
-      joy.setPointerCapture(e.pointerId);
+      try { joy.setPointerCapture(e.pointerId); } catch { /* synthetic/edge pointers */ }
       joyMove(e);
       e.preventDefault();
     });
@@ -166,24 +178,26 @@ export class Input {
     // tap (hit only). The fire button also drags to aim while held.
     for (const btn of ui.querySelectorAll('[data-code], [data-action]')) {
       let id = null, bx = 0, by = 0;
+      const src = btn.className; // unique per control: refcount source
       btn.addEventListener('pointerdown', (e) => {
         this._enableTouch();
         e.preventDefault();
         id = e.pointerId; bx = e.clientX; by = e.clientY;
-        btn.setPointerCapture(e.pointerId);
+        try { btn.setPointerCapture(e.pointerId); } catch { /* synthetic/edge pointers */ }
         if (btn.dataset.action === 'swap') {
-          this._swapSlot = this._swapSlot === 1 ? 2 : 1;
-          this.pressed.add('Digit' + this._swapSlot);
+          // hud.js publishes the equipped slot; swap to the other one
+          const cur = Number(document.body.dataset.weaponSlot || 0);
+          this.pressed.add('Digit' + (cur === 0 ? 2 : 1));
           btn.classList.add('on');
           return;
         }
         const code = btn.dataset.code;
         if (btn.dataset.mode === 'toggle') {
-          const on = !this.touchKeys.has(code);
-          this._setTouch(code, on);
+          const on = !btn.classList.contains('on');
+          this._setTouch(code, on, src);
           btn.classList.toggle('on', on);
         } else {
-          this._setTouch(code, true);
+          this._setTouch(code, true, src);
           btn.classList.add('on');
         }
       });
@@ -197,27 +211,48 @@ export class Input {
         if (e.pointerId !== id) return;
         id = null;
         if (btn.dataset.mode === 'toggle') return; // stays until tapped again
-        if (btn.dataset.code) this._setTouch(btn.dataset.code, false);
+        if (btn.dataset.code) this._setTouch(btn.dataset.code, false, src);
         btn.classList.remove('on');
       };
       btn.addEventListener('pointerup', end);
       btn.addEventListener('pointercancel', end);
+      btn.addEventListener('lostpointercapture', end);
       btn.addEventListener('contextmenu', (e) => e.preventDefault());
     }
 
     // overlays sit above the touch layer, so their keyboard close keys are
-    // unreachable on mobile: double-tap the map / buy / loadout overlay to
-    // close it (synthesises the same hit() code the desktop key produces)
-    for (const [id, code] of [['bigmap', 'KeyM'], ['buymenu', 'KeyF'], ['loadoutmenu', 'KeyF']]) {
+    // unreachable on mobile: each carries a ✕ button that synthesises the
+    // same hit() code the desktop key produces (double-tap still works too)
+    for (const btn of document.querySelectorAll('[data-close-code]')) {
+      btn.addEventListener('click', (e) => { e.preventDefault(); this.pressed.add(btn.dataset.closeCode); });
+    }
+    for (const [id, code] of [['bigmap', 'KeyM'], ['buymenu', 'KeyF'], ['loadoutmenu', 'KeyF'], ['bagmenu', 'KeyB']]) {
       const el = document.getElementById(id);
       if (!el) continue;
       let last = 0;
       el.addEventListener('pointerup', (e) => {
-        if (e.pointerType !== 'touch' || e.target.closest('button, .item')) return;
+        if (e.pointerType !== 'touch' || e.target.closest('button, .item, canvas')) return;
         const now = performance.now();
         if (now - last < 380) { this.pressed.add(code); last = 0; } else last = now;
       });
     }
+    // hotbar slots are tap targets on touch: weapon 1/2, plates, bag
+    document.getElementById('hotbar')?.addEventListener('pointerdown', (e) => {
+      if (!this.touchMode) return;
+      const slot = e.target.closest('.hslot');
+      const code = slot && ['Digit1', 'Digit2', 'Digit4', null, 'KeyB'][Number(slot.dataset.slot)];
+      if (code) { e.preventDefault(); this.pressed.add(code); }
+    });
+
+    // no page scroll / pinch-zoom / long-press callout while playing;
+    // menus and overlay panels keep their own pan-y scrolling (style.css)
+    document.addEventListener('touchmove', (e) => {
+      if (this.touchMode && !e.target.closest('.screen, .overlay, input')) e.preventDefault();
+    }, { passive: false });
+    for (const ev of ['gesturestart', 'gesturechange', 'dblclick']) {
+      document.addEventListener(ev, (e) => { if (this.touchMode) e.preventDefault(); }, { passive: false });
+    }
+    document.addEventListener('contextmenu', (e) => { if (this.touchMode) e.preventDefault(); });
   }
 
   fail() {
@@ -249,7 +284,7 @@ export class Input {
     }
   }
 
-  down(code) { return this.keys.has(code) || this.touchKeys.has(code); }
+  down(code) { return this.keys.has(code) || this._touchDown(code); }
   hit(code) { return this.pressed.has(code); }
 
   endFrame() {

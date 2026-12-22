@@ -29,10 +29,10 @@ export function slimFingers(bones) {
 }
 
 export const PALETTES = [
-  { Character_Main: 0x4f5a37, Sleeve: 0x49542f, Pants: 0x58563d, Vest: 0x34382a, Black: 0x222326, Grey: 0x3b4034, Skin: 0xb27b56, Glove: 0x23241f, Boot: 0x2b241c },
-  { Character_Main: 0x8c7a54, Sleeve: 0x84724d, Pants: 0x72664a, Vest: 0x554a33, Black: 0x2b2822, Grey: 0x5a5038, Skin: 0xc8946b, Glove: 0x3a3226, Boot: 0x3d3022 },
-  { Character_Main: 0x49535f, Sleeve: 0x424b57, Pants: 0x383e46, Vest: 0x262b31, Black: 0x191b1f, Grey: 0x2f353d, Skin: 0x8a5b3e, Glove: 0x1b1c1e, Boot: 0x1f1d1b },
-  { Character_Main: 0x63665a, Sleeve: 0x5b5e52, Pants: 0x45473c, Vest: 0x3a342a, Black: 0x202021, Grey: 0x3b3d35, Skin: 0xa86f49, Glove: 0x282420, Boot: 0x2a2520 },
+  { Character_Main: 0x4f5a37, Sleeve: 0x49542f, Pants: 0x58563d, Vest: 0x34382a, Black: 0x222326, Grey: 0x3b4034, Skin: 0xb27b56, Glove: 0x23241f, Boot: 0x2b241c, Gear: 0x3d4433, GearDark: 0x272b21, Metal: 0x5a6058 },
+  { Character_Main: 0x8c7a54, Sleeve: 0x84724d, Pants: 0x72664a, Vest: 0x554a33, Black: 0x2b2822, Grey: 0x5a5038, Skin: 0xc8946b, Glove: 0x3a3226, Boot: 0x3d3022, Gear: 0x6b5c3e, GearDark: 0x463b28, Metal: 0x6e6455 },
+  { Character_Main: 0x49535f, Sleeve: 0x424b57, Pants: 0x383e46, Vest: 0x262b31, Black: 0x191b1f, Grey: 0x2f353d, Skin: 0x8a5b3e, Glove: 0x1b1c1e, Boot: 0x1f1d1b, Gear: 0x323a42, GearDark: 0x1e2329, Metal: 0x565e66 },
+  { Character_Main: 0x63665a, Sleeve: 0x5b5e52, Pants: 0x45473c, Vest: 0x3a342a, Black: 0x202021, Grey: 0x3b3d35, Skin: 0xa86f49, Glove: 0x282420, Boot: 0x2a2520, Gear: 0x4a4c40, GearDark: 0x2e2f28, Metal: 0x606258 },
 ];
 
 // the source materials are reused across very different parts, so colour by bone as well
@@ -235,6 +235,162 @@ function buildGun(scene, id, spec) {
   return { id, geo, mag, muzzle, fore: point(spec.fore), sight, accent: point(spec.accent), length: spec.length };
 }
 
+// ---------- procedural soldier gear ----------
+// Own-art kit (helmet, carrier, pack, belt, pads, gloves, boots) baked into the same
+// skinned geometry as the body, rigidly weighted to one bone each. That keeps a soldier
+// at one draw call near or far (the far LOD bake picks the gear up for free), casts
+// shadows with the body, and follows lean/slide/reload posing through the bones.
+// Pieces are authored in the model's rest frame (front +z, left +x, roughly metres,
+// head top ~1.96, chest front z~0.29, waist y~0.86) and converted into bind space the
+// same way the rigid head/shoulder pads are. LOOK bone scales are applied after the
+// merge, so bone-space coordinates are pre-divided by them to land at authored size.
+const GEAR_SCALE = { Head: [LOOK.head, LOOK.head, LOOK.head], FootL: [LOOK.foot, LOOK.foot, LOOK.foot], FootR: [LOOK.foot, LOOK.foot, LOOK.foot], UpperLegL: [1, LOOK.leg, 1], UpperLegR: [1, LOOK.leg, 1] };
+
+function gearParts(skeleton, unbind) {
+  const byName = new Map(skeleton.bones.map((b, i) => [b.name, i]));
+  const out = [];
+  const add = (bone, key, geo) => {
+    const i = byName.get(bone), b = skeleton.bones[i];
+    // silhouette pieces stay in the far LOD bake; small detail is dropped there
+    geo.computeBoundingBox();
+    const dim = geo.boundingBox.getSize(new V3());
+    const big = Math.max(dim.x, dim.y, dim.z) >= 0.16 && dim.x * dim.y * dim.z >= 0.0008;
+    geo.applyMatrix4(b.matrixWorld.clone().invert()); // body frame -> bone space
+    const s = GEAR_SCALE[bone];
+    if (s) geo.scale(1 / s[0], 1 / s[1], 1 / s[2]);
+    geo.applyMatrix4(unbind.clone().multiply(skeleton.boneInverses[i].clone().invert()));
+    const g = plain(geo);
+    const n = g.attributes.position.count;
+    const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    for (let v = 0; v < n; v++) { si[v * 4] = i; sw[v * 4] = 1; }
+    g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+    g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+    g.normalizeNormals();
+    out.push({ geo: g, keys: new Array(n).fill(key), gear: true, big });
+  };
+  const bx = (bone, key, w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    if (rx) g.rotateX(rx);
+    if (ry) g.rotateY(ry);
+    if (rz) g.rotateZ(rz);
+    add(bone, key, g.translate(x, y, z));
+  };
+  const sph = (bone, key, rx, ry, rz, x, y, z) => add(bone, key, new THREE.SphereGeometry(1, 8, 6).scale(rx, ry, rz).translate(x, y, z));
+  const cyl = (bone, key, r, h, x, y, z, rx = 0, rz = 0, seg = 8) => {
+    const g = new THREE.CylinderGeometry(r, r, h, seg);
+    if (rx) g.rotateX(rx);
+    if (rz) g.rotateZ(rz);
+    add(bone, key, g.translate(x, y, z));
+  };
+  // a strap/antenna/cuff between two body-frame points
+  const tube = (bone, key, a, b, r, seg = 6) => {
+    const A = new V3(...a), B = new V3(...b), dir = B.clone().sub(A);
+    const g = new THREE.CylinderGeometry(r, r, dir.length(), seg);
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new V3(0, 1, 0), dir.normalize()));
+    add(bone, key, g.translate((A.x + B.x) / 2, (A.y + B.y) / 2, (A.z + B.z) / 2));
+  };
+  const ring = (bone, key, R, t, x, y, z, sz = 1) => add(bone, key, new THREE.TorusGeometry(R, t, 5, 14).rotateX(Math.PI / 2).scale(1, 1, sz).translate(x, y, z));
+
+  // --- helmet: shell, rim, NVG shroud + folded arm, side rails, ear covers, rear pouch, straps
+  add('Head', 'Gear', new THREE.SphereGeometry(1, 12, 8, 0, Math.PI * 2, 0, 1.88).scale(0.3, 0.3, 0.335).translate(0, 1.7, 0.14));
+  ring('Head', 'GearDark', 0.295, 0.02, 0, 1.62, 0.14, 1.12);
+  bx('Head', 'GearDark', 0.26, 0.03, 0.09, 0, 1.655, 0.455, 0.18); // front brim
+  bx('Head', 'Black', 0.1, 0.13, 0.045, 0, 1.82, 0.445, -0.25); // NVG shroud
+  bx('Head', 'Metal', 0.045, 0.045, 0.09, 0, 1.9, 0.43, 0.5); // folded NVG arm
+  bx('Head', 'Black', 0.07, 0.035, 0.05, 0, 1.935, 0.4); // arm knuckle
+  for (const s of [1, -1]) {
+    bx('Head', 'GearDark', 0.035, 0.065, 0.36, s * 0.295, 1.71, 0.14); // side rail
+    for (let k = 0; k < 3; k++) bx('Head', 'Black', 0.045, 0.075, 0.035, s * 0.295, 1.71, 0.02 + k * 0.12); // rail slots
+    sph('Head', 'GearDark', 0.045, 0.1, 0.11, s * 0.275, 1.57, 0.13); // ear cover
+    bx('Head', 'Black', 0.028, 0.24, 0.055, s * 0.235, 1.46, 0.22, 0, 0, s * 0.12); // chin strap
+    bx('Head', 'GearDark', 0.05, 0.05, 0.05, s * 0.2, 1.86, -0.02); // top-side mount block
+  }
+  bx('Head', 'Gear', 0.21, 0.17, 0.09, 0, 1.67, -0.205); // rear counterweight pouch
+  bx('Head', 'GearDark', 0.21, 0.04, 0.095, 0, 1.745, -0.205); // pouch flap
+  tube('Head', 'Black', [0.24, 1.6, -0.05], [0.26, 1.38, 0.05], 0.012); // headset cable
+
+  // --- plate carrier: plates, cummerbund, shoulder straps, MOLLE, pouches, radio + antenna
+  bx('Torso', 'Vest', 0.37, 0.45, 0.07, 0, 1.15, 0.285, -0.05); // front plate
+  bx('Torso', 'Vest', 0.37, 0.45, 0.07, 0, 1.15, -0.19, 0.05); // back plate (under pack)
+  bx('Torso', 'GearDark', 0.33, 0.15, 0.06, 0, 1.37, 0.255, -0.12); // upper chest panel
+  for (const s of [1, -1]) {
+    bx('Torso', 'Vest', 0.065, 0.32, 0.36, s * 0.205, 1.07, 0.03); // cummerbund
+    bx('Torso', 'GearDark', 0.1, 0.055, 0.4, s * 0.125, 1.435, 0.03, 0.06); // shoulder strap
+    bx('Torso', 'Black', 0.11, 0.07, 0.05, s * 0.125, 1.4, 0.24); // strap buckle
+    bx('Torso', 'Gear', 0.075, 0.13, 0.1, s * 0.245, 1.0, 0.17); // side grenade pouch
+    bx('Torso', 'GearDark', 0.08, 0.035, 0.105, s * 0.245, 1.075, 0.17);
+  }
+  for (let k = 0; k < 3; k++) bx('Torso', 'GearDark', 0.34, 0.028, 0.02, 0, 1.13 + k * 0.075, 0.325); // MOLLE rows
+  for (const x of [-0.125, 0, 0.125]) {
+    bx('Torso', 'Gear', 0.105, 0.21, 0.065, x, 0.99, 0.335); // magazine pouch
+    bx('Torso', 'GearDark', 0.11, 0.045, 0.07, x, 1.105, 0.335); // pouch flap
+    bx('Torso', 'Black', 0.03, 0.09, 0.02, x, 1.05, 0.372); // pull tab
+  }
+  bx('Torso', 'Gear', 0.19, 0.12, 0.05, -0.02, 1.31, 0.325); // admin pouch
+  bx('Torso', 'GearDark', 0.19, 0.03, 0.055, -0.02, 1.375, 0.325);
+  bx('Torso', 'Black', 0.095, 0.17, 0.065, 0.165, 1.3, 0.29); // radio body, left chest
+  cyl('Torso', 'Metal', 0.016, 0.04, 0.14, 1.4, 0.29); // radio knob
+  tube('Torso', 'Black', [0.195, 1.38, 0.27], [0.235, 1.82, 0.2], 0.007); // whip antenna
+  sph('Torso', 'Black', 0.013, 0.013, 0.013, 0.235, 1.82, 0.2);
+  tube('Torso', 'Black', [0.15, 1.36, 0.31], [0.05, 1.46, 0.18], 0.01); // PTT cable to shoulder
+
+  // --- backpack: main body, lid, rear pocket, side pouches, straps, bedroll, whip
+  bx('Torso', 'Gear', 0.37, 0.5, 0.2, 0, 1.13, -0.315);
+  bx('Torso', 'GearDark', 0.35, 0.13, 0.2, 0, 1.415, -0.315); // lid
+  bx('Torso', 'Gear', 0.29, 0.32, 0.065, 0, 1.07, -0.445); // rear pocket
+  bx('Torso', 'GearDark', 0.29, 0.04, 0.07, 0, 1.245, -0.445);
+  for (const s of [1, -1]) {
+    bx('Torso', 'Gear', 0.085, 0.28, 0.17, s * 0.225, 1.04, -0.315); // side pouch
+    bx('Torso', 'GearDark', 0.045, 0.46, 0.025, s * 0.11, 1.13, -0.485); // compression strap
+    bx('Torso', 'Black', 0.06, 0.05, 0.03, s * 0.11, 1.3, -0.49); // strap buckle
+  }
+  cyl('Torso', 'Pants', 0.072, 0.36, 0, 1.53, -0.315, 0, Math.PI / 2); // bedroll on top
+  tube('Torso', 'Black', [-0.17, 1.34, -0.38], [-0.24, 1.88, -0.46], 0.006); // pack whip antenna
+  tube('Torso', 'GearDark', [0.16, 1.44, -0.3], [0.2, 1.2, -0.12], 0.016); // hydration tube over shoulder
+
+  // --- belt kit on the hips: band, buckle, dump pouch, IFAK, holster
+  bx('Hips', 'GearDark', 0.39, 0.095, 0.055, 0, 0.865, 0.195);
+  bx('Hips', 'GearDark', 0.39, 0.095, 0.055, 0, 0.865, -0.165);
+  for (const s of [1, -1]) bx('Hips', 'GearDark', 0.055, 0.095, 0.36, s * 0.2, 0.865, 0.015);
+  bx('Hips', 'Metal', 0.11, 0.075, 0.035, 0, 0.865, 0.23); // buckle
+  bx('Hips', 'Gear', 0.17, 0.21, 0.09, -0.13, 0.73, -0.21); // dump pouch
+  bx('Hips', 'Gear', 0.1, 0.15, 0.14, 0.25, 0.8, -0.08); // IFAK, left hip
+  bx('Hips', 'Black', 0.105, 0.04, 0.145, 0.25, 0.885, -0.08);
+  bx('Hips', 'GearDark', 0.095, 0.26, 0.14, -0.255, 0.71, 0.06, 0.08); // holster, right hip
+  bx('Hips', 'Black', 0.05, 0.11, 0.07, -0.255, 0.88, 0.02, 0.5); // sidearm grip
+  cyl('Hips', 'Metal', 0.028, 0.16, 0.14, 0.83, 0.22, 0, Math.PI / 2); // tourniquet on belt front
+
+  // --- limbs, mirrored: deltoid patch, elbow pad, glove cuff/knuckle, thigh pouch, knee pad, boot
+  for (const s of [1, -1]) {
+    const side = s > 0 ? 'L' : 'R';
+    const elbow = [s * 0.411, 1.043, 0.001];
+    const wrist = s > 0 ? [0.559, 0.693, 0.224] : [-0.374, 0.896, 0.414];
+    const along = (t) => elbow.map((v, k) => v + (wrist[k] - v) * t);
+    sph('UpperArm' + side, 'Gear', 0.055, 0.12, 0.12, s * 0.31, 1.235, 0.035); // deltoid pad
+    bx('UpperArm' + side, 'Grey', 0.03, 0.07, 0.1, s * 0.36, 1.26, 0.035); // unit patch
+    sph('LowerArm' + side, 'GearDark', 0.095, 0.105, 0.075, s * 0.435, 1.05, -0.045); // elbow pad
+    tube('LowerArm' + side, 'Black', along(0.1), along(0.2), 0.082); // elbow strap
+    tube('LowerArm' + side, 'Glove', along(0.76), along(0.94), 0.078); // glove cuff
+    tube('LowerArm' + side, 'Black', along(0.8), along(0.87), 0.086); // wrist strap
+    tube('LowerArm' + side, 'GearDark', along(0.94), along(1.1), 0.07); // knuckle/back-of-hand plate
+    bx('UpperLeg' + side, 'Gear', 0.085, 0.21, 0.19, s * 0.305, 0.67, 0.05); // cargo pouch
+    bx('UpperLeg' + side, 'GearDark', 0.09, 0.05, 0.195, s * 0.305, 0.79, 0.05);
+    sph('LowerLeg' + side, 'Gear', 0.105, 0.135, 0.065, s * 0.187, 0.465, 0.225); // knee pad
+    sph('LowerLeg' + side, 'GearDark', 0.078, 0.1, 0.045, s * 0.187, 0.465, 0.265); // hard cap
+    bx('LowerLeg' + side, 'Black', 0.215, 0.05, 0.33, s * 0.187, 0.385, 0.09); // knee strap band
+    cyl('LowerLeg' + side, 'Boot', 0.108, 0.14, s * 0.2, 0.1, 0.015); // boot ankle collar
+    bx('LowerLeg' + side, 'GearDark', 0.225, 0.045, 0.24, s * 0.2, 0.145, 0.015); // collar strap
+    // boot: toe cap, sole, heel, lace bars
+    sph('Foot' + side, 'Black', 0.098, 0.062, 0.095, s * 0.212, 0.012, 0.23);
+    bx('Foot' + side, 'Black', 0.205, 0.04, 0.39, s * 0.212, -0.048, 0.105);
+    bx('Foot' + side, 'Boot', 0.19, 0.1, 0.11, s * 0.212, -0.005, -0.045);
+    for (let k = 0; k < 4; k++) bx('Foot' + side, 'GearDark', 0.13, 0.018, 0.032, s * 0.212, 0.062 - k * 0.008, 0.095 + k * 0.04, -0.25);
+  }
+  out.sort((a, b) => (b.big ? 1 : 0) - (a.big ? 1 : 0)); // stable: silhouette gear first
+  out.bigVerts = out.filter((p) => p.big).reduce((s, p) => s + p.geo.attributes.position.count, 0);
+  return out;
+}
+
 // ---------- soldier ----------
 function build(gltf) {
   const scene = gltf.scene;
@@ -273,15 +429,40 @@ function build(gltf) {
     g.normalizeNormals();
     parts.push({ geo: g, mat: mesh.material.name, head: bone.name === 'Head' });
   }
+  // gear goes last: first-person arms (body verts only) and the head-top height
+  // measurement (body + rigid verts) both exclude it by construction
+  const bodyAndRigid = parts.reduce((s, p) => s + p.geo.attributes.position.count, 0);
+  const gear = gearParts(skeleton, unbind);
+  parts.push(...gear);
+  rig.gearDetailStart = bodyAndRigid + gear.bigVerts; // far LOD keeps verts before this
 
   const merged = mergeGeometries(parts.map((p) => p.geo));
   const total = merged.attributes.position.count;
+  // camo-ish mottling: cloth/gear vertex colours vary by a position hash in bind
+  // space (x lateral, y depth, z up), so each palette breaks up into blotches
+  // instead of flat fills. Deterministic, build-time only, no texture cost.
+  const CAMO = new Set(['Character_Main', 'Sleeve', 'Pants', 'Vest', 'Gear']);
+  const mpos = merged.attributes.position;
+  const hash3 = (x, y, z) => { const h = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return h - Math.floor(h); };
+  const base = new THREE.Color(), accent = new THREE.Color();
+  const paintKey = (key, palette, idx, out, at) => {
+    base.set(PALETTES[palette][key] ?? 0x333333);
+    if (CAMO.has(key)) {
+      const cx = Math.floor(mpos.getX(idx) * 7), cy = Math.floor(mpos.getY(idx) * 22), cz = Math.floor(mpos.getZ(idx) * 6);
+      const n = hash3(cx, cy, cz), m = hash3(cx * 2 + 9, cy, cz * 2 - 4);
+      const f = n < 0.26 ? 0.7 : n < 0.52 ? 0.87 : n < 0.8 ? 1.0 : 1.16;
+      base.multiplyScalar(f * (0.95 + m * 0.1));
+      if (n >= 0.52 && n < 0.68) base.lerp(accent.set(PALETTES[palette].Pants), 0.38); // accent blotch
+      if (n < 0.14) base.lerp(accent.set(PALETTES[palette].GearDark), 0.45); // deep shadow blotch
+    }
+    out.set([base.r, base.g, base.b], at * 3);
+  };
   const geometryFor = (palette) => {
     const colors = new Float32Array(total * 3);
     let at = 0;
     for (const p of parts) {
       const n = p.geo.attributes.position.count;
-      if (p.keys) p.keys.forEach((key, v) => paint(1, PALETTES[palette][key] ?? 0x333333, colors, at + v));
+      if (p.keys) p.keys.forEach((key, v) => paintKey(key, palette, at + v, colors, at + v));
       else paint(n, PALETTES[palette][p.mat] ?? 0x333333, colors, at);
       at += n;
     }
@@ -369,7 +550,7 @@ function build(gltf) {
   const m = headBone.matrixWorld.clone().multiply(skeleton.boneInverses[hi]).multiply(bindMatrix);
   let top = 0;
   const v = new V3();
-  for (let i = bodyCount; i < total; i++) if (si.array[i * 4] === hi) top = Math.max(top, v.fromBufferAttribute(merged.attributes.position, i).applyMatrix4(m).y);
+  for (let i = bodyCount; i < bodyAndRigid; i++) if (si.array[i * 4] === hi) top = Math.max(top, v.fromBufferAttribute(merged.attributes.position, i).applyMatrix4(m).y);
   bone('Body').position.y -= rig.lift;
   scene.updateMatrixWorld(true);
   rig.scale = LOOK.height / top;

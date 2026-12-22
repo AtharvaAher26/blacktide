@@ -195,11 +195,18 @@ export class Effects {
   flash(pos, size = 0.6) {
     const f = this.flashes[this.fi++ % this.flashes.length];
     f.s.position.copy(pos);
-    f.s.scale.setScalar(size * (0.8 + Math.random() * 0.5));
+    f.size = size * (0.8 + Math.random() * 0.5);
+    f.s.scale.setScalar(f.size);
     f.s.material.rotation = Math.random() * 6.28;
+    f.s.material.opacity = 1;
     f.s.visible = true;
-    f.t = 0.055;
+    f.t = f.life = 0.055;
     this.light(pos, 0xffb860, 14, 0.07);
+    // a wisp of smoke hangs where the shot was fired, so remote gunfire reads
+    // as more than a blinking sprite
+    for (let i = 0; i < 2; i++) {
+      this.dust.emit({ x: pos.x + rand(0.15), y: pos.y + rand(0.1), z: pos.z + rand(0.15), vx: rand(0.7), vy: 0.5 + Math.random() * 0.5, vz: rand(0.7), t: 0, life: 0.5 + Math.random() * 0.4, s0: 0.12, s1: 0.65, r: 0.5, gr: 0.5, b: 0.5, a: 0.2, drag: 2.6, fadeIn: 30 });
+    }
   }
 
   light(pos, color, peak, life) {
@@ -212,9 +219,16 @@ export class Effects {
     l.t = life;
   }
 
-  muzzleSmoke(pos, dir) {
-    for (let i = 0; i < 2; i++) {
-      this.dust.emit({ x: pos.x, y: pos.y, z: pos.z, vx: dir.x * 2 + rand(0.6), vy: dir.y * 2 + 0.4, vz: dir.z * 2 + rand(0.6), t: 0, life: 0.45 + Math.random() * 0.3, s0: 0.05, s1: 0.4, r: 0.55, gr: 0.55, b: 0.55, a: 0.22, drag: 3 });
+  // forward cone of gas that stalls, then curls up; a few unburnt-powder sparks
+  muzzleSmoke(pos, dir, strength = 1) {
+    const n = 3 + Math.round(Math.min(2, strength));
+    for (let i = 0; i < n; i++) {
+      const sp = 2.6 + Math.random() * 2.2 + strength * 0.5;
+      this.dust.emit({ x: pos.x + dir.x * 0.25, y: pos.y + dir.y * 0.25, z: pos.z + dir.z * 0.25, vx: dir.x * sp + rand(0.9), vy: dir.y * sp + 0.35 + rand(0.5), vz: dir.z * sp + rand(0.9), t: 0, life: 0.5 + Math.random() * 0.45, s0: 0.06, s1: 0.5 + strength * 0.12, r: 0.52, gr: 0.52, b: 0.52, a: 0.24, drag: 3.4, fadeIn: 36 });
+    }
+    for (let i = 0; i < 3; i++) {
+      const sp = 5 + Math.random() * 5;
+      this.glow.emit({ x: pos.x, y: pos.y, z: pos.z, vx: dir.x * sp + rand(2.4), vy: dir.y * sp + rand(2), vz: dir.z * sp + rand(2.4), t: 0, life: 0.1 + Math.random() * 0.16, s0: 0.05, s1: 0.015, r: 1.7, gr: 1.05, b: 0.4, g: 9, drag: 1.2 });
     }
   }
 
@@ -313,11 +327,15 @@ export class Effects {
     for (const f of this.flashes) {
       if (!f.s.visible) continue;
       f.t -= dt;
-      if (f.t <= 0) f.s.visible = false;
+      if (f.t <= 0) { f.s.visible = false; continue; }
+      const k = f.t / (f.life || 0.055);
+      f.s.material.opacity = k;
+      f.s.scale.setScalar((f.size || 0.6) * (1 + (1 - k) * 0.55));
     }
     for (const l of this.lights) {
       l.t -= dt;
-      l.l.intensity = l.t > 0 ? l.peak * (l.t / l.life) : 0;
+      // fast falloff like a real flash, instead of a linear fade
+      l.l.intensity = l.t > 0 ? l.peak * Math.pow(l.t / l.life, 1.7) : 0;
     }
     for (let i = this.smokes.length - 1; i >= 0; i--) {
       const s = this.smokes[i];

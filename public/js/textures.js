@@ -34,6 +34,50 @@ function blotches(g, w, h, n, color, rMin, rMax) {
   }
 }
 
+// vertical grime streaks, drawn wrapped so the tile stays seamless
+function streaks(g, n, rgb, alpha = 0.16, maxLen = 110) {
+  for (let i = 0; i < n; i++) {
+    const x = rng() * 256, y = rng() * 256, len = 24 + rng() * maxLen, w = 1.5 + rng() * 6;
+    for (const ox of [-256, 0, 256]) for (const oy of [-256, 0]) {
+      const gr = g.createLinearGradient(0, y + oy, 0, y + oy + len);
+      gr.addColorStop(0, `rgba(${rgb},${alpha * (0.5 + rng() * 0.5)})`);
+      gr.addColorStop(1, `rgba(${rgb},0)`);
+      g.fillStyle = gr;
+      g.fillRect(x + ox - w / 2, y + oy, w, len);
+    }
+  }
+}
+
+function cracks(g, n, alpha = 0.2) {
+  g.lineWidth = 1;
+  for (let i = 0; i < n; i++) {
+    let x = rng() * 256, y = rng() * 256;
+    g.strokeStyle = `rgba(15,12,8,${alpha * (0.6 + rng() * 0.4)})`;
+    for (const ox of [-256, 0, 256]) {
+      let cx = x + ox, cy = y;
+      g.beginPath();
+      g.moveTo(cx, cy);
+      const steps = 5 + (rng() * 7) | 0;
+      for (let k = 0; k < steps; k++) g.lineTo((cx += (rng() - 0.5) * 22), (cy += rng() * 15));
+      g.stroke();
+    }
+  }
+}
+
+function scratches(g, n, alpha = 0.18) {
+  g.lineWidth = 1;
+  for (let i = 0; i < n; i++) {
+    const x = rng() * 256, y = rng() * 256, len = 8 + rng() * 60, a = (rng() - 0.5) * 0.7;
+    g.strokeStyle = rng() < 0.6 ? `rgba(230,235,238,${alpha * rng()})` : `rgba(10,10,10,${alpha * rng()})`;
+    for (const ox of [-256, 0, 256]) {
+      g.beginPath();
+      g.moveTo(x + ox, y);
+      g.lineTo(x + ox + Math.cos(a) * len, y + Math.sin(a) * len);
+      g.stroke();
+    }
+  }
+}
+
 function tex(c, srgb = true) {
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -50,41 +94,73 @@ function paint(base, fn) {
   return tex(c);
 }
 
-const concrete = (base) => paint(base, (g) => {
-  blotches(g, 256, 256, 40, 'rgba(0,0,0,0.10)', 10, 60);
-  blotches(g, 256, 256, 25, 'rgba(255,255,255,0.07)', 10, 50);
-  speckle(g, 256, 256, 3500, 0.16);
-  g.strokeStyle = 'rgba(0,0,0,0.22)';
+const concrete = (base, ties = true) => paint(base, (g) => {
+  blotches(g, 256, 256, 46, 'rgba(0,0,0,0.12)', 10, 64);
+  blotches(g, 256, 256, 28, 'rgba(255,255,255,0.08)', 10, 52);
+  blotches(g, 256, 256, 12, 'rgba(88,72,48,0.10)', 16, 70); // damp / dirt staining
+  speckle(g, 256, 256, 5200, 0.18);
+  for (let i = 0; i < 340; i++) { // exposed aggregate stones
+    const v = 90 + rng() * 110;
+    g.fillStyle = `rgba(${v},${v * 0.97},${v * 0.9},${0.25 + rng() * 0.4})`;
+    g.beginPath();
+    g.arc(rng() * 256, rng() * 256, 0.8 + rng() * 1.9, 0, 7);
+    g.fill();
+  }
+  streaks(g, 16, '38,34,28', 0.15);
+  cracks(g, 3, 0.22);
+  g.strokeStyle = 'rgba(0,0,0,0.26)';
   g.lineWidth = 2;
   g.strokeRect(0, 0, 256, 128);
   g.strokeRect(128, 128, 128, 128);
+  g.strokeStyle = 'rgba(255,255,255,0.10)';
+  g.lineWidth = 1;
+  g.beginPath(); g.moveTo(0, 2); g.lineTo(256, 2); g.moveTo(0, 130); g.lineTo(256, 130); g.stroke();
+  if (ties) for (const [x, y] of [[64, 64], [192, 64], [64, 192], [192, 192]]) { // formwork tie holes
+    g.fillStyle = 'rgba(0,0,0,0.4)';
+    g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.22)';
+    g.beginPath(); g.arc(x, y + 4.5, 3.4, 0, Math.PI); g.fill();
+    streaks(g, 1, '40,36,30', 0.1, 46);
+  }
 });
 
 const plaster = (base) => paint(base, (g) => {
-  blotches(g, 256, 256, 30, 'rgba(70,45,20,0.10)', 10, 70);
-  speckle(g, 256, 256, 4500, 0.1);
-  g.strokeStyle = 'rgba(0,0,0,0.18)';
-  g.lineWidth = 1;
-  for (let i = 0; i < 4; i++) {
-    let x = rng() * 256, y = rng() * 256;
-    g.beginPath();
-    g.moveTo(x, y);
-    for (let k = 0; k < 8; k++) g.lineTo((x += (rng() - 0.5) * 26), (y += rng() * 16));
-    g.stroke();
+  blotches(g, 256, 256, 34, 'rgba(70,45,20,0.12)', 10, 74);
+  blotches(g, 256, 256, 16, 'rgba(255,252,240,0.09)', 14, 60);
+  for (let i = 0; i < 5; i++) { // repaired patches, slightly off-tone with a hard edge
+    g.fillStyle = rng() < 0.5 ? 'rgba(255,250,235,0.10)' : 'rgba(60,45,30,0.10)';
+    const x = rng() * 256, y = rng() * 256, w = 34 + rng() * 70, h = 26 + rng() * 54;
+    for (const ox of [-256, 0, 256]) for (const oy of [-256, 0, 256]) g.fillRect(x + ox, y + oy, w, h);
   }
+  speckle(g, 256, 256, 6500, 0.12);
+  streaks(g, 13, '66,52,34', 0.13);
+  cracks(g, 6, 0.2);
 });
 
-const brick = () => paint('#8b8074', (g) => {
+const brick = () => paint('#7d7466', (g) => {
+  speckle(g, 256, 256, 3000, 0.2); // gritty mortar
   for (let row = 0; row < 16; row++) {
     for (let col = -1; col < 8; col++) {
       const x = col * 32 + (row % 2) * 16, y = row * 16;
-      const l = 30 + rng() * 14;
-      g.fillStyle = `hsl(${10 + rng() * 10},${38 + rng() * 14}%,${l}%)`;
+      const burnt = rng() < 0.09;
+      const l = (burnt ? 17 : 29) + rng() * 15;
+      const gr = g.createLinearGradient(0, y, 0, y + 16);
+      gr.addColorStop(0, `hsl(${10 + rng() * 10},${36 + rng() * 16}%,${l + 6}%)`);
+      gr.addColorStop(0.75, `hsl(${10 + rng() * 10},${36 + rng() * 16}%,${l}%)`);
+      gr.addColorStop(1, `hsl(${8 + rng() * 8},34%,${Math.max(10, l - 8)}%)`);
+      g.fillStyle = gr;
       g.fillRect(x + 1.5, y + 1.5, 29, 13);
+      g.fillStyle = 'rgba(255,225,200,0.20)'; // lit top edge
+      g.fillRect(x + 1.5, y + 1.5, 29, 1.4);
+      for (let p = 0; p < 4; p++) { // pits and chips
+        g.fillStyle = `rgba(20,10,6,${0.15 + rng() * 0.3})`;
+        g.fillRect(x + 3 + rng() * 25, y + 3 + rng() * 10, 1 + rng() * 2.6, 1 + rng() * 1.8);
+      }
     }
   }
-  speckle(g, 256, 256, 2500, 0.18);
-  blotches(g, 256, 256, 14, 'rgba(0,0,0,0.18)', 14, 60);
+  speckle(g, 256, 256, 2600, 0.16);
+  blotches(g, 256, 256, 16, 'rgba(0,0,0,0.2)', 14, 62);
+  streaks(g, 10, '30,24,20', 0.14);
 });
 
 const corrugated = (base) => paint(base, (g) => {
@@ -96,8 +172,21 @@ const corrugated = (base) => paint(base, (g) => {
     g.fillStyle = gr;
     g.fillRect(x, 0, 16, 256);
   }
-  blotches(g, 256, 256, 22, 'rgba(95,48,14,0.28)', 6, 38);
-  speckle(g, 256, 256, 1800, 0.15);
+  blotches(g, 256, 256, 24, 'rgba(95,48,14,0.3)', 6, 40);
+  blotches(g, 256, 256, 10, 'rgba(30,30,34,0.22)', 10, 46);
+  speckle(g, 256, 256, 2400, 0.16);
+  scratches(g, 26, 0.22);
+  streaks(g, 15, '96,50,18', 0.2, 130); // rust weeping down the ribs
+  g.fillStyle = 'rgba(0,0,0,0.34)'; // horizontal panel seam
+  g.fillRect(0, 127, 256, 2.4);
+  g.fillStyle = 'rgba(255,255,255,0.16)';
+  g.fillRect(0, 129.4, 256, 1.2);
+  for (let x = 8; x < 256; x += 32) for (const y of [121, 135]) { // rivets along the seam
+    g.fillStyle = 'rgba(18,18,20,0.65)';
+    g.beginPath(); g.arc(x, y, 2.1, 0, 7); g.fill();
+    g.fillStyle = 'rgba(235,240,244,0.5)';
+    g.beginPath(); g.arc(x - 0.7, y - 0.7, 0.9, 0, 7); g.fill();
+  }
 });
 
 const planks = (base, vertical) => paint(base, (g) => {
@@ -108,14 +197,68 @@ const planks = (base, vertical) => paint(base, (g) => {
     g.fillRect(0, y, 256, 32);
     g.fillStyle = 'rgba(0,0,0,0.45)';
     g.fillRect(0, y, 256, 2);
-    for (let i = 0; i < 26; i++) {
-      g.fillStyle = `rgba(40,20,5,${rng() * 0.22})`;
+    for (let i = 0; i < 30; i++) {
+      g.fillStyle = `rgba(40,20,5,${rng() * 0.24})`;
       g.fillRect(rng() * 256, y + 3 + rng() * 26, 20 + rng() * 90, 1);
     }
-    g.fillStyle = 'rgba(0,0,0,0.35)';
-    g.fillRect(rng() * 256, y, 2, 32);
+    g.strokeStyle = 'rgba(46,26,8,0.3)'; // wavy grain lines
+    g.lineWidth = 1;
+    for (let i = 0; i < 4; i++) {
+      const gy = y + 5 + rng() * 22;
+      g.beginPath();
+      g.moveTo(0, gy);
+      g.bezierCurveTo(80, gy + (rng() - 0.5) * 5, 170, gy + (rng() - 0.5) * 5, 256, gy + (rng() - 0.5) * 3);
+      g.stroke();
+    }
+    if (rng() < 0.75) { // knot with growth rings
+      const kx = rng() * 256, ky = y + 8 + rng() * 16;
+      for (let r = 6; r > 0; r -= 2) {
+        g.strokeStyle = `rgba(42,24,8,${0.24 + (6 - r) * 0.06})`;
+        g.beginPath(); g.ellipse(kx, ky, r * 1.5, r, 0, 0, 7); g.stroke();
+      }
+      g.fillStyle = 'rgba(30,17,6,0.8)';
+      g.beginPath(); g.ellipse(kx, ky, 2, 1.4, 0, 0, 7); g.fill();
+    }
+    const seamX = rng() * 256;
+    g.fillStyle = 'rgba(0,0,0,0.4)';
+    g.fillRect(seamX, y, 2, 32);
+    for (const ny of [y + 6, y + 26]) { // nail heads by the butt joint
+      g.fillStyle = 'rgba(22,20,18,0.75)';
+      g.beginPath(); g.arc(seamX + 6, ny, 1.7, 0, 7); g.fill();
+      g.fillStyle = 'rgba(220,225,228,0.45)';
+      g.beginPath(); g.arc(seamX + 5.4, ny - 0.6, 0.7, 0, 7); g.fill();
+    }
   }
   g.restore();
+});
+
+// painted / bare metal: fine grain, scuffs and scratches instead of concrete panels
+const metal = (base, rusty = 0) => paint(base, (g) => {
+  blotches(g, 256, 256, 18, 'rgba(0,0,0,0.10)', 14, 70);
+  blotches(g, 256, 256, 12, 'rgba(255,255,255,0.06)', 14, 60);
+  if (rusty) {
+    blotches(g, 256, 256, 30, 'rgba(110,56,20,0.34)', 5, 34);
+    blotches(g, 256, 256, 16, 'rgba(64,32,14,0.3)', 4, 20);
+    streaks(g, 12, '100,52,18', 0.2, 120);
+  }
+  speckle(g, 256, 256, 4200, 0.1);
+  scratches(g, 34, 0.2);
+});
+
+const asphaltPaint = () => paint('#333538', (g) => {
+  blotches(g, 256, 256, 26, 'rgba(0,0,0,0.2)', 16, 80);
+  blotches(g, 256, 256, 14, 'rgba(190,195,200,0.07)', 12, 54);
+  for (let i = 0; i < 2600; i++) { // aggregate stones in the tar
+    const v = 70 + rng() * 130;
+    g.fillStyle = `rgba(${v},${v},${v * 1.03},${0.3 + rng() * 0.5})`;
+    g.fillRect(rng() * 256, rng() * 256, 1 + rng() * 2, 1 + rng() * 2);
+  }
+  g.fillStyle = 'rgba(18,18,20,0.35)'; // patched strip
+  g.fillRect(0, 168, 256, 34);
+  g.fillStyle = 'rgba(210,215,220,0.10)';
+  g.fillRect(0, 168, 256, 1.6);
+  cracks(g, 5, 0.34);
+  speckle(g, 256, 256, 3000, 0.14);
 });
 
 const crateTex = () => paint('#5e6438', (g) => {
@@ -166,8 +309,8 @@ const DEFS = {
   concrete: [() => concrete('#98968f'), 3, 0.92, 0],
   foundation: [() => concrete('#6f6d68'), 3, 0.95, 0],
   floor: [() => planks('#75573a'), 2.6, 0.82, 0],
-  stairs: [() => concrete('#85827a'), 2, 0.9, 0],
-  roof: [() => concrete('#57585a'), 4, 0.95, 0],
+  stairs: [() => concrete('#85827a', false), 2, 0.9, 0],
+  roof: [() => concrete('#57585a', false), 4, 0.95, 0],
   plaster: [() => plaster('#c4ae8c'), 3.2, 0.93, 0],
   plaster_blue: [() => plaster('#86a0ab'), 3.2, 0.93, 0],
   white: [() => plaster('#cfd2d0'), 3.2, 0.7, 0.05],
@@ -183,29 +326,88 @@ const DEFS = {
   cont_blue: [() => corrugated('#2c5c87'), 2.4, 0.55, 0.3],
   cont_green: [() => corrugated('#3f6a4a'), 2.4, 0.55, 0.3],
   cont_yellow: [() => corrugated('#b78a25'), 2.4, 0.55, 0.3],
-  darkmetal: [() => concrete('#3a3f43'), 2, 0.45, 0.65],
-  trim: [() => concrete('#55524d'), 2, 0.75, 0.15],
+  darkmetal: [() => metal('#3a3f43', 0.4), 2, 0.45, 0.65],
+  trim: [() => metal('#55524d', 0.3), 2, 0.75, 0.15],
   crate: [crateTex, 1.3, 0.8, 0.05],
   sandbag: [sandbag, 1.6, 1, 0],
   rooftile: [tiles, 2.6, 0.82, 0],
-  asphalt: [() => concrete('#35373a'), 6, 0.95, 0],
+  asphalt: [asphaltPaint, 6, 0.95, 0],
   hay: [() => planks('#c3a24d'), 1.2, 1, 0],
-  yellow: [() => concrete('#d0a32a'), 2, 0.55, 0.3],
-  paint_red: [() => concrete('#93271f'), 3, 0.32, 0.55],
-  paint_blue: [() => concrete('#23486e'), 3, 0.32, 0.55],
-  paint_white: [() => concrete('#b9bcbd'), 3, 0.32, 0.5],
-  paint_green: [() => concrete('#385a43'), 3, 0.35, 0.5],
-  rust: [() => concrete('#714128'), 2, 0.85, 0.25],
-  glass: [() => paint('#16242c', (g) => { blotches(g, 256, 256, 8, 'rgba(160,210,235,0.22)', 30, 90); }), 3, 0.06, 0.85],
-  rubber: [() => concrete('#161616'), 1, 0.95, 0],
-  gulag_floor: [() => concrete('#77736b'), 4, 0.9, 0],
+  yellow: [() => metal('#d0a32a', 0.5), 2, 0.55, 0.3],
+  paint_red: [() => metal('#93271f'), 3, 0.32, 0.55],
+  paint_blue: [() => metal('#23486e'), 3, 0.32, 0.55],
+  paint_white: [() => metal('#b9bcbd'), 3, 0.32, 0.5],
+  paint_green: [() => metal('#385a43'), 3, 0.35, 0.5],
+  rust: [() => metal('#714128', 1), 2, 0.85, 0.25],
+  glass: [() => paint('#16242c', (g) => {
+    blotches(g, 256, 256, 8, 'rgba(160,210,235,0.22)', 30, 90);
+    const gr = g.createLinearGradient(0, 256, 256, 0); // sky reflection streak
+    gr.addColorStop(0.32, 'rgba(190,225,245,0)');
+    gr.addColorStop(0.5, 'rgba(190,225,245,0.30)');
+    gr.addColorStop(0.62, 'rgba(190,225,245,0.05)');
+    gr.addColorStop(0.78, 'rgba(190,225,245,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 256, 256);
+    speckle(g, 256, 256, 700, 0.08);
+  }), 3, 0.06, 0.85],
+  rubber: [() => metal('#161616'), 1, 0.95, 0],
+  gulag_floor: [() => concrete('#77736b', false), 4, 0.9, 0],
   gulag_wall: [() => concrete('#5d5a55'), 3, 0.95, 0],
 };
+
+// Relief strength per surface family. Bump is derived from the painted
+// colour canvas, so mortar lines, corrugated ribs, plank seams and panel
+// joints all read as real relief under the sun for free.
+function bumpFor(name) {
+  if (name === 'glass') return 0;
+  if (/^(corrugated|cont_|roofmetal)/.test(name)) return 1.15;
+  if (name === 'sandbag') return 0.85;
+  if (['brick', 'rooftile'].includes(name)) return 0.6;
+  if (['wood', 'barn', 'log', 'floor', 'hay'].includes(name)) return 0.7;
+  if (name.startsWith('paint_')) return 0.14;
+  if (['plaster', 'plaster_blue', 'white', 'olive'].includes(name)) return 0.34;
+  if (['darkmetal', 'trim', 'yellow', 'rust', 'rubber', 'crate'].includes(name)) return 0.38;
+  return 0.52; // concrete family, asphalt, gulag
+}
+
+// One packed texture per material: R = bump height (contrast-stretched
+// luminance), G = roughness multiplier (darker/grimier = rougher).
+// three.js reads bump from .r and roughnessMap from .g, so a single
+// 256px canvas serves both — no extra image files, half the memory.
+function reliefTexture(mapTex) {
+  const src = mapTex.image;
+  const [c, g] = canvas(src.width, src.height);
+  const img = src.getContext('2d').getImageData(0, 0, src.width, src.height);
+  const out = g.createImageData(src.width, src.height);
+  const d = img.data, o = out.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const lum = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    o[i] = Math.max(0, Math.min(255, 128 + (lum - 128) * 1.7));
+    o[i + 1] = Math.max(0, Math.min(255, 255 * (0.74 + 0.26 * (1 - lum / 255))));
+    o[i + 2] = 255;
+    o[i + 3] = 255;
+  }
+  g.putImageData(out, 0, 0);
+  return tex(c, false);
+}
 
 export function createMaterials() {
   const out = {};
   for (const [name, [make, scale, roughness, metalness]] of Object.entries(DEFS)) {
-    out[name] = new THREE.MeshStandardMaterial({ map: make(), roughness, metalness, vertexColors: true });
+    const map = make();
+    const relief = reliefTexture(map);
+    out[name] = new THREE.MeshStandardMaterial({
+      map,
+      bumpMap: relief,
+      bumpScale: bumpFor(name),
+      roughnessMap: relief,
+      // the packed G channel averages ~0.89, so scale back up to keep the
+      // authored roughness while letting grime/scuffs vary it per-pixel
+      roughness: Math.min(1, roughness / 0.89),
+      metalness,
+      vertexColors: true,
+      envMapIntensity: metalness >= 0.5 ? 1.18 : metalness > 0.25 ? 0.95 : 0.72,
+    });
     out[name].userData.scale = scale;
   }
   out.white.side = THREE.DoubleSide;

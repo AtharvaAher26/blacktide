@@ -88,7 +88,11 @@ export class HUD {
     $('scope').style.display = 'none';
   }
 
+  get touch() { return document.body.classList.contains('bt-touch'); }
+
   vitals(me, weapon) {
+    document.body.classList.remove('bt-driving');
+    document.body.dataset.weaponSlot = me.cur;
     const hp = Math.max(0, me.st === ST.DOWNED ? me.downHp : me.hp);
     this.set('hpbar', me.st === ST.DOWNED || hp < 55 ? 'low' : '', 'className');
     const bar = $('hpbar').firstElementChild;
@@ -98,9 +102,10 @@ export class HUD {
     document.querySelectorAll('#armorbar b').forEach((b, i) => {
       b.style.width = Math.max(0, Math.min(1, (me.ar - i * 50) / 50)) * 100 + '%';
     });
-    this.set('inv', `<span>▰ ${me.pl} PLATES [4]${me.satchel ? ' SATCHEL' : ''}</span>${me.perk ? `<span style="color:#5fe0c8">◆ ${PERKS[me.perk]?.name ?? me.perk}</span>` : ''}${me.sr ? '<span style="color:#6fe37a">✚ SELF-REVIVE</span>' : ''}${me.token ? '<span style="color:#f4c13d">◉ REDEPLOY TOKEN</span>' : ''}${me.sensor ? '<span>[N] PULSE</span>' : ''}<span>🎒 ${BAGS[me.bagTier ?? 1]?.name ?? 'Bag'} Lv${me.bagTier ?? 1} ${me.bagUsed ?? 0}/${me.bagCap ?? 8} [Tab]</span>${me.mask > 0 ? `<span style="color:#f4c13d">◒ MASK ${Math.ceil(me.mask)}s</span>` : ''}${me.stunned > 0 ? '<span style="color:#ff5a48">STUNNED</span>' : ''}`, 'innerHTML');
+    const T = this.touch;
+    this.set('inv', `<span>▰ ${me.pl} PLATES${T ? '' : ' [4]'}${me.satchel ? ' SATCHEL' : ''}</span>${me.perk ? `<span style="color:#5fe0c8">◆ ${PERKS[me.perk]?.name ?? me.perk}</span>` : ''}${me.sr ? '<span style="color:#6fe37a">✚ SELF-REVIVE</span>' : ''}${me.token ? '<span style="color:#f4c13d">◉ REDEPLOY TOKEN</span>' : ''}${me.sensor && !T ? '<span>[N] PULSE</span>' : ''}<span>🎒 ${BAGS[me.bagTier ?? 1]?.name ?? 'Bag'} Lv${me.bagTier ?? 1} ${me.bagUsed ?? 0}/${me.bagCap ?? 8}${T ? '' : ' [Tab]'}</span>${me.mask > 0 ? `<span style="color:#f4c13d">◒ MASK ${Math.ceil(me.mask)}s</span>` : ''}${me.stunned > 0 ? '<span style="color:#ff5a48">STUNNED</span>' : ''}`, 'innerHTML');
     this.set('cash', '$' + me.cash.toLocaleString('en-US'));
-    this.set('streak', me.streaks?.length ? `[3] ${me.streaks.map((s,i)=>`${i===0?'▶':''}${STREAKS[s].toUpperCase()}`).join(' · ')}${me.streaks.length>1?' [Shift+3]':''}` : me.streak ? `[3] ${STREAKS[me.streak].toUpperCase()}` : '');
+    this.set('streak', me.streaks?.length ? `${T ? 'STREAK ' : '[3] '}${me.streaks.map((s,i)=>`${i===0?'▶':''}${STREAKS[s].toUpperCase()}`).join(' · ')}${me.streaks.length>1 && !T ? ' [Shift+3]' : ''}` : me.streak ? `${T ? 'STREAK ' : '[3] '}${STREAKS[me.streak].toUpperCase()}` : '');
     const cur = me.w[me.cur];
     if (cur) {
       const def = WEAPONS[cur[0]];
@@ -112,20 +117,21 @@ export class HUD {
       this.set('ammo', weapon.ammo <= def.mag * 0.25 ? 'low' : '', 'className');
     }
     const other = me.w[1 - me.cur];
-    this.set('walt', other ? `[${2 - me.cur}] ${WEAPONS[other[0]].name}` : '');
-    this.set('nades', `FRAG ${me.nades} [G] · STUN ${me.stuns ?? 0} [H] · SMOKE ${me.smokes ?? 0} [J] · KNIFE ${me.knives ?? 0} [T]`);
+    this.set('walt', other ? `${T ? 'SWAP · ' : `[${2 - me.cur}] `}${WEAPONS[other[0]].name}` : '');
+    this.set('nades', T ? `FRAG ${me.nades} · STUN ${me.stuns ?? 0} · SMOKE ${me.smokes ?? 0} · KNIFE ${me.knives ?? 0}` : `FRAG ${me.nades} [G] · STUN ${me.stuns ?? 0} [H] · SMOKE ${me.smokes ?? 0} [J] · KNIFE ${me.knives ?? 0} [T]`);
     this.set('kills', String(me.kills));
     this.hotbar(me, weapon);
   }
 
   hotbar(me, weapon) {
-    const slot = (icon, name, sub, color, sel, key) => `<div class="hslot${sel ? ' sel' : ''}" style="--rc:${color}"><b>${key}</b><i>${icon}</i><span>${name}</span><em>${sub}</em></div>`;
+    let slotIdx = 0;
+    const slot = (icon, name, sub, color, sel, key) => `<div class="hslot${sel ? ' sel' : ''}" data-slot="${slotIdx++}" style="--rc:${color}"><b>${key}</b><i>${icon}</i><span>${name}</span><em>${sub}</em></div>`;
     const wslot = (i) => { const w = me.w[i]; if (!w) return slot('—', 'EMPTY', '', '#5a646c', me.cur === i, i + 1);
       const def = WEAPONS[w[0]]; const ammo = i === me.cur ? weapon.ammo : w[2];
       return slot({ pistol: '🔫', smg: '▬▬', ar: '▬▬▬', lmg: '▬▬▬▬', shotgun: '▬▬', sniper: '◎' }[w[0]] ?? '▬', def.name, `${ammo} / ${me.res[AMMO_TYPES.indexOf(def.ammo)]}`, RARITY[w[1]].color, me.cur === i, i + 1); };
     const meds = (me.bag ?? []).filter((s) => s.kind === 'med').reduce((n, s) => n + s.n, 0);
     const html = wslot(0) + wslot(1)
-      + slot('▰', 'PLATES', `${me.pl} [4]`, '#4aa9ff', false, '4')
+      + slot('▰', 'PLATES', this.touch ? `${me.pl}` : `${me.pl} [4]`, '#4aa9ff', false, '4')
       + slot('✚', 'MEDKIT', `${meds} in bag`, '#6fe37a', false, '✚')
       + slot('🎒', `${BAGS[me.bagTier ?? 1]?.name ?? 'BAG'}`, `${me.bagUsed ?? 0}/${me.bagCap ?? 8} slots`, '#f4c13d', false, 'B');
     this.set('hotbar', html, 'innerHTML');
@@ -149,13 +155,14 @@ export class HUD {
 
   // in a car the weapon panel shows the car instead
   vehicle(name, kmh, condition) {
+    document.body.classList.add('bt-driving');
     this.set('wname', `${name} · ${condition}%`);
     $('wname').style.color = $('wname').style.borderColor = condition < 30 ? '#ff5a48' : '';
     const ammo = $('ammo');
     ammo.firstElementChild.textContent = kmh;
     ammo.lastElementChild.textContent = 'KM/H';
     this.set('ammo', '', 'className');
-    this.set('walt', '[F] GET OUT');
+    this.set('walt', this.touch ? 'TAP EXIT TO GET OUT' : '[F] GET OUT');
     this.set('nades', '');
   }
 
@@ -260,7 +267,10 @@ export class HUD {
     c.style.setProperty('--g', gap.toFixed(1) + 'px');
   }
 
-  prompt(html) { this.set('prompt', html, 'innerHTML'); }
+  prompt(html) {
+    if (this.touch) html = html.replace('<kbd>F</kbd>', '<kbd>USE</kbd>').replace('<b>3</b> cancels', 'STREAK cancels');
+    this.set('prompt', html, 'innerHTML');
+  }
 
   progress(label, k) {
     const p = $('progress');
@@ -285,7 +295,7 @@ export class HUD {
     if (clampToScreen) {
       // stay clear of the panels along the bottom and keep labels from landing on each other
       x = Math.max(70, Math.min(innerWidth - 70, x));
-      y = Math.max(96, Math.min(innerHeight - 200, y));
+      y = Math.max(this.touch ? 64 : 96, Math.min(innerHeight - (this.touch ? 120 : 200), y));
       for (let i = 0; i < this.placed.length; i++) {
         const [px, py] = this.placed[i];
         if (Math.abs(x - px) < 110 && Math.abs(y - py) < 24) { y = py - 26; i = -1; }
@@ -491,7 +501,7 @@ export class HUD {
 
   bigMap(state) {
     const c = this.bigCanvas;
-    const size = Math.round(Math.min(innerWidth * 0.9, innerHeight * 0.86));
+    const size = Math.round(Math.min(innerWidth * 0.94, innerHeight - (this.touch ? 104 : innerHeight * 0.14)));
     if (c.width !== size) c.width = c.height = size;
     const g = c.getContext('2d');
     const scale = size / (HALF * 2);

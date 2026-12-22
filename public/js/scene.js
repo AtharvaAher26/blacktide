@@ -34,13 +34,18 @@ function skyMaterial(night = 0) {
       float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
       float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
         return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
-      float fb(vec2 p){ float s=0.0, a=0.5; for(int i=0;i<5;i++){ s+=a*n(p); p*=2.03; a*=0.5; } return s; }
+      float fb(vec2 p){ float s=0.0, a=0.5; for(int i=0;i<4;i++){ s+=a*n(p); p*=2.03; a*=0.5; } return s; }
+      float fb3(vec2 p){ float s=0.0, a=0.5; for(int i=0;i<3;i++){ s+=a*n(p); p*=2.11; a*=0.5; } return s; }
       void main(){
         vec3 d = normalize(vDir);
-        vec3 col = mix(horizon, zenith, pow(max(d.y, 0.0), 0.5));
+        vec3 col = mix(horizon, zenith, pow(max(d.y, 0.0), 0.46));
         float s = max(dot(d, sunDir), 0.0);
-        // sun by day; the same direction becomes a pale moon at night
-        col += vec3(1.0,0.82,0.55) * (pow(s, 1500.0)*9.0 + pow(s, 60.0)*0.35 + pow(s, 6.0)*0.12) * (1.0 - night);
+        // warm haze banked around the sun's azimuth near the horizon
+        float horiz = pow(1.0 - max(d.y, 0.0), 6.0);
+        col += vec3(0.34, 0.20, 0.09) * horiz * pow(s, 3.0) * (1.0 - night);
+        col += vec3(0.05, 0.07, 0.12) * horiz * pow(s, 2.0) * night;
+        // sun disc + corona by day; the same direction is a pale moon at night
+        col += vec3(1.0,0.84,0.58) * (pow(s, 3500.0)*12.0 + pow(s, 320.0)*1.15 + pow(s, 26.0)*0.26 + pow(s, 4.0)*0.09) * (1.0 - night);
         col += vec3(0.82,0.88,1.0) * (pow(s, 4000.0)*2.6 + pow(s, 220.0)*0.22 + pow(s, 8.0)*0.05) * night;
         if (night > 0.01 && d.y > 0.02) {
           // cheap star field: hashed cells on the view direction, twinkling
@@ -49,12 +54,18 @@ function skyMaterial(night = 0) {
           col += vec3(0.9,0.93,1.0) * star * night * smoothstep(0.02, 0.35, d.y) * (0.55 + 0.45*sin(time*2.0 + cell.x));
         }
         if (d.y > 0.0) {
+          // thin high cirrus, stretched and drifting against the cumulus
+          vec2 uv2 = d.xz / (d.y + 0.28) * 0.55 + vec2(time*0.0022, -time*0.0011);
+          float cir = smoothstep(0.56, 0.86, fb3(uv2 * vec2(1.0, 3.2))) * 0.20 * smoothstep(0.03, 0.3, d.y);
+          col = mix(col, mix(vec3(0.92,0.94,0.97), vec3(0.07,0.09,0.13), night), cir * (1.0 - night * 0.55));
           vec2 uv = d.xz / (d.y + 0.12) * 1.3 + vec2(time*0.004, time*0.001);
           float c = fb(uv);
-          float cover = smoothstep(0.47, 0.82, c);
-          vec3 cc = mix(vec3(0.62,0.66,0.74), vec3(1.05,0.98,0.9), smoothstep(0.55, 0.9, fb(uv*1.7+3.1)) + s*0.4);
+          float cover = smoothstep(0.46, 0.8, c) * (0.72 + 0.5 * fb3(uv * 3.1 + 7.3));
+          // shaded bellies, sun-lit tops and rims toward the sun
+          float lit = clamp(smoothstep(0.52, 0.95, c) * 0.62 + pow(s, 2.0) * 0.55, 0.0, 1.0);
+          vec3 cc = mix(vec3(0.52,0.58,0.68), vec3(1.08,1.0,0.92), lit);
           cc = mix(cc, vec3(0.05,0.07,0.11), night * 0.92);
-          col = mix(col, cc, cover * smoothstep(0.0, 0.2, d.y) * mix(0.85, 0.55, night));
+          col = mix(col, cc, clamp(cover, 0.0, 1.0) * smoothstep(0.0, 0.2, d.y) * mix(0.86, 0.55, night));
         } else col = mix(horizon, mix(vec3(0.2,0.27,0.3), vec3(0.02,0.04,0.07), night), min(-d.y*5.0, 1.0));
         col = mix(col, vec3(0.22,0.36,0.14), gas*0.55);
         gl_FragColor = vec4(col, 1.0);
@@ -84,8 +95,8 @@ export function createEnvironment(scene, renderer) {
   };
   bakeEnv(nightF);
 
-  scene.fog = new THREE.FogExp2(HORIZON.clone(), 0.00135);
-  const sun = new THREE.DirectionalLight(0xffe3b8, 3.0);
+  scene.fog = new THREE.FogExp2(HORIZON.clone(), 0.00122);
+  const sun = new THREE.DirectionalLight(0xffe0b0, 3.25);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   const cam = sun.shadow.camera;
@@ -98,7 +109,7 @@ export function createEnvironment(scene, renderer) {
   sun.shadow.radius = 2.5; // soft edge (PCFSoft, set below)
   if (renderer.shadowMap.type !== THREE.PCFSoftShadowMap) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   scene.add(sun, sun.target);
-  const hemi = new THREE.HemisphereLight(0xbcd6ff, 0x77644c, 0.8);
+  const hemi = new THREE.HemisphereLight(0xbcd6ff, 0x77644c, 0.62);
   scene.add(hemi);
   // warm ground bounce from the opposite side so shadowed faces keep shape
   const bounce = new THREE.DirectionalLight(0xffd9a8, 0.32);
@@ -108,9 +119,21 @@ export function createEnvironment(scene, renderer) {
   const normal = waterNormal();
   normal.repeat.set(90, 90);
   const waterMat = new THREE.MeshStandardMaterial({
-    color: 0x17495a, roughness: 0.1, metalness: 0.08, envMapIntensity: 1.35,
-    normalMap: normal, normalScale: new THREE.Vector2(0.55, 0.55),
+    color: 0x14424f, roughness: 0.07, metalness: 0.08, envMapIntensity: 1.55,
+    normalMap: normal, normalScale: new THREE.Vector2(0.5, 0.5),
   });
+  const waterUniforms = { time: { value: 0 } };
+  waterMat.onBeforeCompile = (shader) => {
+    shader.uniforms.waterTime = waterUniforms.time;
+    shader.fragmentShader = 'uniform float waterTime;\n' + shader.fragmentShader.replace(
+      '#include <normal_fragment_maps>',
+      `#include <normal_fragment_maps>
+      // second, finer chop layer scrolling against the first so the surface
+      // never reads as one repeating normal tile
+      vec2 wuv = vNormalMapUv * 3.7 + vec2(waterTime * 0.021, -waterTime * 0.016);
+      vec3 wn = texture2D(normalMap, wuv).xyz * 2.0 - 1.0;
+      normal = normalize(normal + (viewMatrix * vec4(wn.x, 0.0, wn.y, 0.0)).xyz * 0.34);`);
+  };
   const water = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), waterMat);
   water.rotation.x = -Math.PI / 2;
   water.position.y = 0;
@@ -120,10 +143,10 @@ export function createEnvironment(scene, renderer) {
   // day <-> night palettes, lerped by nightF every frame
   const P = {
     horizon: [HORIZON, NIGHT_HORIZON], zenith: [new THREE.Color(0x2f66a8), new THREE.Color(0x060d1e)],
-    sunCol: [new THREE.Color(0xffe3b8), new THREE.Color(0x93b8ff)],
+    sunCol: [new THREE.Color(0xffe0b0), new THREE.Color(0x93b8ff)],
     hemiSky: [new THREE.Color(0xbcd6ff), new THREE.Color(0x2c4470)],
     hemiGround: [new THREE.Color(0x77644c), new THREE.Color(0x10151f)],
-    water: [new THREE.Color(0x17495a), new THREE.Color(0x06121f)],
+    water: [new THREE.Color(0x14424f), new THREE.Color(0x06121f)],
   };
   const applyNight = () => {
     const n = nightF;
@@ -131,19 +154,21 @@ export function createEnvironment(scene, renderer) {
     skyMat.uniforms.horizon.value.lerpColors(P.horizon[0], P.horizon[1], n);
     skyMat.uniforms.zenith.value.lerpColors(P.zenith[0], P.zenith[1], n);
     sun.color.lerpColors(P.sunCol[0], P.sunCol[1], n);
-    sun.intensity = 3.0 + (0.62 - 3.0) * n; // moonlight still casts shadows
+    sun.intensity = 3.25 + (0.62 - 3.25) * n; // moonlight still casts shadows
     hemi.color.lerpColors(P.hemiSky[0], P.hemiSky[1], n);
     hemi.groundColor.lerpColors(P.hemiGround[0], P.hemiGround[1], n);
-    hemi.intensity = 0.8 + (0.34 - 0.8) * n;
+    hemi.intensity = 0.62 + (0.34 - 0.62) * n;
     bounce.intensity = 0.32 * (1 - n) + 0.05 * n;
     scene.environmentIntensity = 0.5 + (0.16 - 0.5) * n;
     waterMat.color.lerpColors(P.water[0], P.water[1], n);
-    renderer.toneMappingExposure = 1.08 - 0.14 * n;
+    renderer.toneMappingExposure = 1.1 - 0.15 * n;
   };
   applyNight();
 
   let gas = 0;
+  let shadowSpan = 55;
   const gasFog = new THREE.Color(0x5f7c3a);
+  const warmHaze = new THREE.Color(0xd8c9a8);
   const fogBase = new THREE.Color();
   const env = {
     sun,
@@ -158,8 +183,17 @@ export function createEnvironment(scene, renderer) {
       nightTarget = target;
       bakeEnv(target);
     },
-    setShadows(size) {
+    setShadows(size, span = 55) {
       sun.castShadow = size > 0;
+      shadowSpan = span;
+      if (size > 0) {
+        cam.left = cam.bottom = -span;
+        cam.right = cam.top = span;
+        cam.updateProjectionMatrix();
+        // finer texels need less bias to avoid peter-panning / acne trade-off
+        sun.shadow.normalBias = size >= 4096 ? 0.02 : size >= 1536 ? 0.035 : 0.05;
+        sun.shadow.bias = size >= 4096 ? -0.00025 : -0.0004;
+      }
       if (size > 0 && sun.shadow.mapSize.x !== size) {
         sun.shadow.mapSize.set(size, size);
         sun.shadow.map?.dispose();
@@ -179,14 +213,16 @@ export function createEnvironment(scene, renderer) {
       skyMat.uniforms.gas.value = gas;
       sky.position.copy(camera.position);
       fogBase.lerpColors(P.horizon[0], P.horizon[1], nightF);
-      scene.fog.color.copy(fogBase).lerp(gasFog, gas);
-      scene.fog.density = 0.00135 + nightF * 0.00055 + gas * 0.016;
+      // warm the day haze a little toward the sun tint; night stays blue
+      scene.fog.color.copy(fogBase).lerp(warmHaze, 0.16 * (1 - nightF)).lerp(gasFog, gas);
+      scene.fog.density = 0.00122 + nightF * 0.00062 + gas * 0.016;
       // snap the shadow frustum to texels so edges do not shimmer
-      const texel = 110 / sun.shadow.mapSize.x * 4;
+      const texel = (shadowSpan * 2) / sun.shadow.mapSize.x * 4;
       const fx = Math.round(focus.x / texel) * texel, fz = Math.round(focus.z / texel) * texel;
       sun.target.position.set(fx, focus.y, fz);
       sun.position.set(fx + SUN_DIR.x * 150, focus.y + SUN_DIR.y * 150, fz + SUN_DIR.z * 150);
       normal.offset.set((t * 0.012) % 1, (t * 0.009) % 1);
+      waterUniforms.time.value = t;
     },
   };
   return env;
@@ -261,7 +297,43 @@ function groundTexture(map) {
     g.fillStyle = 'rgba(105,100,92,0.75)';
     g.fillRect(P(f[0] - 0.8), P(f[1] - 0.8), (f[2] - f[0] + 1.6) * K, (f[3] - f[1] + 1.6) * K);
   }
+  road(0.5, 'rgba(69,70,74,0.32)', [3 * K, 4 * K]); // worn-through centre dashes
+  g.setLineDash([]);
   const rnd = makeRng(4);
+  // expansion-joint grid on the paved pads, clipped to each pad
+  for (const p of map.pois) {
+    if (!['downtown', 'harbor', 'base', 'quarry'].includes(p.id)) continue;
+    g.save();
+    g.beginPath();
+    g.arc(P(p.x), P(p.z), p.r * K * 0.8, 0, 7);
+    g.clip();
+    g.strokeStyle = 'rgba(40,38,34,0.16)';
+    g.lineWidth = 1.6;
+    const step = 8 * K, x0 = P(p.x - p.r), x1 = P(p.x + p.r), z0 = P(p.z - p.r), z1 = P(p.z + p.r);
+    g.beginPath();
+    for (let x = x0; x <= x1; x += step) { g.moveTo(x, z0); g.lineTo(x, z1); }
+    for (let z = z0; z <= z1; z += step) { g.moveTo(x0, z); g.lineTo(x1, z); }
+    g.stroke();
+    g.restore();
+  }
+  for (let i = 0; i < 300; i++) { // broad dirt / dry-grass blotches
+    const x = rnd() * S, y = rnd() * S, r = 14 + rnd() * 66;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    const col = rnd() < 0.55 ? '96,80,50' : '52,66,34';
+    gr.addColorStop(0, `rgba(${col},${0.05 + rnd() * 0.09})`);
+    gr.addColorStop(1, `rgba(${col},0)`);
+    g.fillStyle = gr;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  g.lineWidth = 1.2;
+  for (let i = 0; i < 240; i++) { // hairline cracks in pads and roads
+    let x = rnd() * S, y = rnd() * S;
+    g.strokeStyle = `rgba(28,26,22,${0.1 + rnd() * 0.16})`;
+    g.beginPath();
+    g.moveTo(x, y);
+    for (let k = 0; k < 5; k++) g.lineTo((x += (rnd() - 0.5) * 26), (y += (rnd() - 0.5) * 26));
+    g.stroke();
+  }
   for (let i = 0; i < 52000; i++) {
     const v = rnd() < 0.5 ? 0 : 255;
     g.fillStyle = `rgba(${v},${v},${v},${rnd() * 0.13})`;
@@ -299,10 +371,27 @@ function buildTerrain(map, canvas) {
   const detail = detailTexture();
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.detailMap = { value: detail };
-    shader.fragmentShader = 'uniform sampler2D detailMap;\n' + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-      float det = texture2D(detailMap, vMapUv * 260.0).r;
-      float det2 = texture2D(detailMap, vMapUv * 41.0).r;
-      diffuseColor.rgb *= (0.5 + det) * (0.65 + det2 * 0.7);`);
+    shader.fragmentShader = 'uniform sampler2D detailMap;\n' + shader.fragmentShader
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float det = texture2D(detailMap, vMapUv * 260.0).r;
+        float det2 = texture2D(detailMap, vMapUv * 41.0).r;
+        float det3 = texture2D(detailMap, vMapUv * 7.0).r;
+        diffuseColor.rgb *= (0.52 + det * 0.96) * (0.68 + det2 * 0.64);
+        // macro warm/cool drift so big fields never read as one flat fill
+        diffuseColor.rgb *= mix(vec3(0.94, 0.98, 1.05), vec3(1.07, 1.02, 0.92), det3);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor * (0.84 + texture2D(detailMap, vMapUv * 260.0).r * 0.32), 0.6, 1.0);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {
+          // normal-ish micro relief from the detail heightfield: gradient in
+          // world XZ (terrain uv is world-aligned), rotated into view space
+          float hC = texture2D(detailMap, vMapUv * 260.0).r;
+          float hX = texture2D(detailMap, vMapUv * 260.0 + vec2(0.16, 0.0)).r;
+          float hZ = texture2D(detailMap, vMapUv * 260.0 + vec2(0.0, 0.16)).r;
+          float upness = dot(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
+          vec3 pert = vec3(hC - hX, 0.0, hZ - hC);
+          normal = normalize(normal + (viewMatrix * vec4(pert, 0.0)).xyz * 0.6 * smoothstep(0.2, 0.9, upness));
+        }`);
   };
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
@@ -319,7 +408,8 @@ class Batch {
       this.n.push(nx, ny, nz);
       this.u.push(uvs[k][0], uvs[k][1]);
       const s = shade[k];
-      this.c.push(s, s, s);
+      if (Array.isArray(s)) this.c.push(s[0], s[1], s[2]);
+      else this.c.push(s, s, s);
     }
     this.i.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
@@ -340,12 +430,23 @@ function addBoxFaces(batch, b, s, ground) {
   // cheap baked ambient occlusion towards the ground
   const ao = (y) => Math.max(0.6, Math.min(1, 0.62 + ((y - ground) / 2.6) * 0.38));
   const lo = ao(y0), hi = ao(y1);
-  batch.quad([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], 1, 0, 0, [[-z1 / s, y0 / s], [-z0 / s, y0 / s], [-z0 / s, y1 / s], [-z1 / s, y1 / s]], [lo, lo, hi, hi]);
-  batch.quad([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], -1, 0, 0, [[z0 / s, y0 / s], [z1 / s, y0 / s], [z1 / s, y1 / s], [z0 / s, y1 / s]], [lo, lo, hi, hi]);
-  batch.quad([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], 0, 1, 0, [[x0 / s, -z1 / s], [x1 / s, -z1 / s], [x1 / s, -z0 / s], [x0 / s, -z0 / s]], [hi, hi, hi, hi]);
-  if (y0 > ground + 0.1) batch.quad([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], 0, -1, 0, [[x0 / s, z0 / s], [x1 / s, z0 / s], [x1 / s, z1 / s], [x0 / s, z1 / s]], [lo * 0.85, lo * 0.85, lo * 0.85, lo * 0.85]);
-  batch.quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], 0, 0, 1, [[x0 / s, y0 / s], [x1 / s, y0 / s], [x1 / s, y1 / s], [x0 / s, y1 / s]], [lo, lo, hi, hi]);
-  batch.quad([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], 0, 0, -1, [[-x1 / s, y0 / s], [-x0 / s, y0 / s], [-x0 / s, y1 / s], [-x1 / s, y1 / s]], [lo, lo, hi, hi]);
+  // baked directional tint: faces toward the sun run warm/bright, faces
+  // away run cool/dim — reads as bounce light even where shadows fall
+  const tint = (dx, dz) => {
+    const d = dx * 0.84 + dz * 0.55; // SUN_DIR xz, normalised
+    const k = 0.94 + 0.09 * Math.max(0, d) - 0.035 * Math.max(0, -d);
+    const w = Math.max(0, d), c = Math.max(0, -d);
+    return [k * (1 + 0.035 * w), k, k * (1 - 0.045 * w + 0.035 * c)];
+  };
+  const sh = (base, t) => [base * t[0], base * t[1], base * t[2]];
+  const side = (dx, dz) => { const t = tint(dx, dz); return [sh(lo, t), sh(lo, t), sh(hi, t), sh(hi, t)]; };
+  batch.quad([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], 1, 0, 0, [[-z1 / s, y0 / s], [-z0 / s, y0 / s], [-z0 / s, y1 / s], [-z1 / s, y1 / s]], side(1, 0));
+  batch.quad([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], -1, 0, 0, [[z0 / s, y0 / s], [z1 / s, y0 / s], [z1 / s, y1 / s], [z0 / s, y1 / s]], side(-1, 0));
+  const top = sh(Math.min(1.04, hi + 0.05), [1.02, 1, 0.97]);
+  batch.quad([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], 0, 1, 0, [[x0 / s, -z1 / s], [x1 / s, -z1 / s], [x1 / s, -z0 / s], [x0 / s, -z0 / s]], [top, top, top, top]);
+  if (y0 > ground + 0.1) batch.quad([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], 0, -1, 0, [[x0 / s, z0 / s], [x1 / s, z0 / s], [x1 / s, z1 / s], [x0 / s, z1 / s]], [lo * 0.82, lo * 0.82, lo * 0.82, lo * 0.82]);
+  batch.quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], 0, 0, 1, [[x0 / s, y0 / s], [x1 / s, y0 / s], [x1 / s, y1 / s], [x0 / s, y1 / s]], side(0, 1));
+  batch.quad([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], 0, 0, -1, [[-x1 / s, y0 / s], [-x0 / s, y0 / s], [-x0 / s, y1 / s], [-x1 / s, y1 / s]], side(0, -1));
 }
 
 function withColor(geo, shade = 1) {
@@ -463,7 +564,7 @@ function lumpy(radius, detail, amount, rnd) {
 function buildVegetation(map) {
   const rnd = makeRng(12);
   const group = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, flatShading: true });
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, metalness: 0, flatShading: true, envMapIntensity: 0.5 });
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
   const instanced = (geo, items, fn, shadow = true) => {

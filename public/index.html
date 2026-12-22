@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#070b0f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>BLACKTIDE — Battle Royale</title>
 <link rel="stylesheet" href="style.css">
 <script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
@@ -41,6 +45,7 @@
     </div>
     <button id="deploy" class="cta"><span>DEPLOY</span><small>ENTER KESTREL ISLAND</small></button>
     <button id="rejoin" class="hidden">REJOIN YOUR MATCH</button>
+    <div id="touchhint">TOUCH&nbsp;·&nbsp;LEFT STICK MOVE (PUSH FAR = SPRINT)&nbsp;·&nbsp;DRAG RIGHT SIDE TO AIM&nbsp;·&nbsp;BUTTONS FIRE / ADS / JUMP</div>
     <div id="menuerr"></div>
   </div>
   <div class="menu-right">
@@ -144,7 +149,7 @@
   <div id="fps"></div>
   <!-- Mobile touch controls: shown only on coarse pointers (style.css),
        wired in input.js to the same down()/hit() codes as keyboard/mouse. -->
-  <div id="touchui" aria-hidden="true">
+  <div id="touchui" aria-label="Touch controls">
     <div id="touchlook"></div>
     <div id="joy"><div id="joyknob"></div></div>
     <button type="button" class="tbtn t-fire" data-code="Mouse0" aria-label="Fire">FIRE</button>
@@ -164,19 +169,28 @@
     <button type="button" class="tbtn t-stun" data-code="KeyH" aria-label="Stun">STUN</button>
     <button type="button" class="tbtn t-smoke" data-code="KeyJ" aria-label="Smoke">SMOKE</button>
     <button type="button" class="tbtn t-bag" data-code="KeyB" aria-label="Bag inventory">BAG</button>
+    <button type="button" class="tbtn t-sprint" data-code="ShiftLeft" data-mode="toggle" aria-label="Sprint toggle">SPRINT</button>
+    <button type="button" class="tbtn t-streak" data-code="Digit3" aria-label="Killstreak">STREAK</button>
+    <!-- driving: shown only while seated (body.bt-driving, set by hud.js) -->
+    <button type="button" class="tbtn t-drive t-gas" data-code="KeyW" aria-label="Accelerate">GAS</button>
+    <button type="button" class="tbtn t-drive t-rev" data-code="KeyS" aria-label="Reverse">REV</button>
+    <button type="button" class="tbtn t-drive t-left" data-code="KeyA" aria-label="Steer left">◀</button>
+    <button type="button" class="tbtn t-drive t-right" data-code="KeyD" aria-label="Steer right">▶</button>
+    <button type="button" class="tbtn t-drive t-brake" data-code="Space" aria-label="Handbrake">BRAKE</button>
+    <button type="button" class="tbtn t-drive t-exit" data-code="KeyF" aria-label="Get out">EXIT</button>
   </div>
 </div>
 
-<div id="bagmenu" class="overlay hidden"><div class="panel wide"><div class="kicker">OPERATOR INVENTORY</div><h2 id="bagtitle">BAG</h2><div class="cashline" id="bagcap"></div><div class="grid" id="baggrid"></div><div class="hint">Click USE or DROP · Tab / B / Esc to close · heavier bag = slightly slower</div></div></div>
-<div id="bigmap" class="overlay hidden"><canvas></canvas><div class="hint">M to close · click to ping</div></div>
-<div id="buymenu" class="overlay hidden"><div class="panel wide"><div class="kicker">TACTICAL SUPPLY</div><h2>BUY STATION</h2><div class="cashline"></div><div class="grid"></div><div class="hint">Click an item or press its number · F to close</div></div></div>
-<div id="loadoutmenu" class="overlay hidden"><div class="panel wide"><div class="kicker">CUSTOM CLASS</div><h2>LOADOUT DROP</h2><div class="grid"></div><div class="hint">Click or press 1–4 · F to close</div></div></div>
+<div id="bagmenu" class="overlay hidden"><div class="panel wide"><button type="button" class="overlay-close" data-close-code="KeyB" aria-label="Close bag">✕</button><div class="kicker">OPERATOR INVENTORY</div><h2 id="bagtitle">BAG</h2><div class="cashline" id="bagcap"></div><div class="grid" id="baggrid"></div><div class="hint">Tap USE or DROP · ✕ to close · heavier bag = slightly slower</div></div></div>
+<div id="bigmap" class="overlay hidden"><button type="button" class="overlay-close map-close" data-close-code="KeyM" aria-label="Close map">✕</button><canvas></canvas><div class="hint">Tap the map to ping · ✕ to close</div></div>
+<div id="buymenu" class="overlay hidden"><div class="panel wide"><button type="button" class="overlay-close" data-close-code="KeyF" aria-label="Close buy station">✕</button><div class="kicker">TACTICAL SUPPLY</div><h2>BUY STATION</h2><div class="cashline"></div><div class="grid"></div><div class="hint">Tap an item to buy · ✕ to close</div></div></div>
+<div id="loadoutmenu" class="overlay hidden"><div class="panel wide"><button type="button" class="overlay-close" data-close-code="KeyF" aria-label="Close loadout">✕</button><div class="kicker">CUSTOM CLASS</div><h2>LOADOUT DROP</h2><div class="grid"></div><div class="hint">Tap a loadout to take it · ✕ to close</div></div></div>
 <div id="death" class="hidden"><h2></h2><p></p><div class="row"><button id="specnext">NEXT VIEW</button><button id="quit1">LEAVE MATCH</button></div></div>
 <div id="endscreen" class="screen hidden"><div class="panel end-panel"><div class="kicker"></div><h1></h1><h3></h3><div class="statgrid"></div><div class="row"><button id="again" class="cta">PLAY AGAIN</button><button id="tomenu">MAIN MENU</button></div></div></div>
 <div id="pause" class="overlay hidden">
   <div class="panel">
     <h2>PAUSED</h2>
-    <label>MOUSE SENSITIVITY <input type="range" id="sens" min="0.2" max="3" step="0.05" value="1"></label>
+    <label>LOOK SENSITIVITY <input type="range" id="sens" min="0.2" max="3" step="0.05" value="1"></label>
     <label>VOLUME <input type="range" id="vol" min="0" max="1" step="0.05" value="0.7"></label>
     <label>FIELD OF VIEW <input type="range" id="fov" min="60" max="100" step="1" value="72"></label>
     <label class="check"><input type="checkbox" id="colorblind"> Colorblind markers</label>
