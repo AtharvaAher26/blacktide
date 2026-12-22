@@ -5,7 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { ST, PLAYER, WEAPONS, AMMO_TYPES, RARITY, STREAKS, ATTACHMENTS } from '../../shared/config.js';
+import { ST, PLAYER, WEAPONS, AMMO_TYPES, RARITY, STREAKS, ATTACHMENTS, COSTUMES, CHUTES } from '../../shared/config.js';
 import { generateMap, MAPS } from '../../shared/map.js';
 import { World } from '../../shared/physics.js';
 import { buildWorld, createEnvironment } from './scene.js';
@@ -37,7 +37,7 @@ const store = {
   set(v) { try { localStorage.setItem('blacktide', JSON.stringify(v)); } catch { /* storage can be blocked */ } },
 };
 const params = new URLSearchParams(location.search);
-const settings = { name: '', mode: 'solo', diff: 'regular', variant: 'br', mapId: 'kestrel', room: '', quality: 'auto', sens: 1, vol: 0.7, voice: true, fov: 72, colorblind: false, ...store.get() };
+const settings = { name: '', mode: 'solo', diff: 'regular', variant: 'br', mapId: 'kestrel', room: '', quality: 'auto', sens: 1, vol: 0.7, voice: true, fov: 72, colorblind: false, charType: 'male', costume: 0, chute: 0, ...store.get() };
 for (const k of ['room', 'mode', 'diff', 'quality', 'name', 'variant', 'mapId']) if (params.has(k)) settings[k] = params.get(k);
 if (!MAPS[settings.mapId]) settings.mapId = 'kestrel';
 if (!settings.name) settings.name = 'Operator' + Math.floor(100 + Math.random() * 900);
@@ -67,10 +67,10 @@ async function boot() {
   camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.08, 1900);
   camera.rotation.order = 'YXZ';
 
-  map = generateMap(settings.mapId);
-  world = new World(map);
+  const entry = getMapEntry(settings.mapId);
+  map = entry.map; world = entry.world; built = entry.built;
   env = createEnvironment(scene, renderer, map.theme);
-  built = buildWorld(scene, map);
+  scene.add(built.group);
   effects = new Effects(scene);
   cars = new Cars(scene, map, world, effects);
   sound = new Sound();
@@ -79,6 +79,7 @@ async function boot() {
   input = new Input(renderer.domElement);
   local = new LocalPlayer(world);
   hud = new HUD(map, built.groundCanvas);
+  entry.hudImage = hud.mapImage;
   entities = new Entities(scene, map, world, effects, sound);
   vm = new ViewModel(scene.environment);
 
@@ -88,6 +89,7 @@ async function boot() {
   window.visualViewport?.addEventListener('resize', resize);
   bindMenus();
   setScreen('menu');
+  schedulePreload();
   $('loading').classList.add('hidden');
   window.__bt = { G, gun, local, entities, cars, effects, input, camera, settings, send, renderer, sound, map, setMap };
   requestAnimationFrame(frame);
@@ -131,6 +133,7 @@ function applyQuality(q) {
   // anisotropy by quality across every live texture (ground, buildings,
   // water, models) — grazing-angle ground/walls stay sharp on high
   const aniso = Math.min(q === 2 ? 16 : q === 1 ? 8 : 4, renderer.capabilities.getMaxAnisotropy());
+  if (aniso !== applyQuality._aniso) { applyQuality._aniso = aniso;
   for (const root of [scene, vm.scene]) {
     root.traverse((o) => {
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
@@ -141,7 +144,7 @@ function applyQuality(q) {
         }
       }
     });
-  }
+  } }
   if (q === 2 && !composer) {
     const target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
     composer = new EffectComposer(renderer, target);
@@ -169,25 +172,87 @@ function resize() {
   }
 }
 
-// Rebuild the world for a different selectable map (menu preview + adopt
-// the room's map on lobby/start so squadmates always see the same island).
-function setMap(mapId) {
+// Map/world cache: generateMap + buildWorld (ground canvas, merged
+// geometry, vegetation) costs ~0.5-1.5s synchronously. Build each map
+// once, keep its group detached, and switching back is a scene-graph
+// toggle. Other maps preload one-by-one in idle time after the menu shows.
+const mapCache = new Map();
+let pendingMap = null, pendingTimer = 0;
+function getMapEntry(mapId) {
+  let e = mapCache.get(mapId);
+  if (!e) {
+    const m = generateMap(mapId);
+    const w = new World(m);
+    const b = buildWorld(scene, m);
+    scene.remove(b.group); // detached until activated
+    e = { map: m, world: w, built: b, hudImage: null };
+    mapCache.set(mapId, e);
+  }
+  return e;
+}
+function activateMap(mapId) {
+  const e = getMapEntry(mapId);
+  if (built && built !== e.built) scene.remove(built.group);
+  map = e.map; world = e.world; built = e.built;
+  e.world.brokenWindows?.clear?.();
+  built.windows.sync([]);
+  scene.add(built.group);
+  env?.setTheme?.(map.theme);
+  if (local) local.world = world;
+  if (hud) e.hudImage = hud.setMap(map, built.groundCanvas, e.hudImage);
+  entities?.setMap?.(map, world);
+  cars?.setMap?.(map, world);
+  built.grass.setRadius(level === 2 ? 46 : level === 1 ? 30 : 0);
+  if (window.__bt) window.__bt.map = map;
+}
+function mapLoading(on, label) {
+  const el = $('maploading');
+  if (!el) return;
+  el.textContent = on ? `LOADING ${label}…` : '';
+  el.classList.toggle('hidden', !on);
+}
+// Menu clicks: paint selection + loading pill instantly, build after the
+// next frame, and debounce rapid clicks so only the last map builds.
+// Network adoption (lobby/start) and deploy flush synchronously.
+function setMap(mapId, immediate = false) {
   if (!MAPS[mapId]) mapId = 'kestrel';
   const label = MAPS[mapId].name;
   for (const id of ['servermap', 'kickermap']) { const el = $(id); if (el) el.textContent = label; }
   const dm = $('deploymap'); if (dm) dm.textContent = 'ENTER ' + label;
-  if (map?.mapId === mapId) return;
-  built?.dispose?.();
-  map = generateMap(mapId);
-  world = new World(map);
-  built = buildWorld(scene, map);
-  env?.setTheme?.(map.theme);
-  if (local) local.world = world;
-  hud?.setMap?.(map, built.groundCanvas);
-  entities?.setMap?.(map, world);
-  cars?.setMap?.(map, world);
-  applyQuality(level);
-  if (window.__bt) { window.__bt.map = map; }
+  if (map?.mapId === mapId && !pendingMap) { mapLoading(false); return; }
+  if (immediate || mapCache.has(mapId)) {
+    clearTimeout(pendingTimer); pendingMap = null;
+    activateMap(mapId);
+    mapLoading(false);
+    return;
+  }
+  pendingMap = mapId;
+  mapLoading(true, label);
+  clearTimeout(pendingTimer);
+  pendingTimer = setTimeout(() => requestAnimationFrame(() => {
+    if (pendingMap !== mapId) return; // superseded by a newer click
+    pendingMap = null;
+    activateMap(mapId);
+    mapLoading(false);
+  }), 30);
+}
+function flushPendingMap() {
+  if (pendingMap) { clearTimeout(pendingTimer); const id = pendingMap; pendingMap = null; activateMap(id); mapLoading(false); }
+}
+let preloadStarted = false;
+function schedulePreload() {
+  if (preloadStarted || level === 0) return; // weak devices: build on demand
+  preloadStarted = true;
+  const queue = Object.keys(MAPS).filter((id) => !mapCache.has(id));
+  const step = () => {
+    if (G.screen !== 'menu' || pendingMap) { setTimeout(step, 1500); return; }
+    const id = queue.shift();
+    if (!id) return;
+    getMapEntry(id); // one map per idle slot, never during a click
+    idle(step);
+  };
+  const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1200));
+  idle(step);
 }
 
 // ---------- networking ----------
@@ -308,17 +373,18 @@ function leaveToMenu(notify = true) {
 }
 
 async function deploy(fresh = false) {
+  flushPendingMap();
   sound.unlock();
   $('menuerr').textContent = '';
   settings.name = $('name').value.trim() || settings.name;
   settings.room = $('room').value.trim().toLowerCase();
   save();
   try { await connect(); } catch (err) { $('menuerr').textContent = err.message; return; }
-  send({ t: 'join', name: settings.name, room: settings.room, mode: settings.mode, diff: settings.diff, variant: settings.variant, mapId: settings.mapId, fresh });
+  send({ t: 'join', name: settings.name, room: settings.room, mode: settings.mode, diff: settings.diff, variant: settings.variant, mapId: settings.mapId, charType: settings.charType, costume: Number(settings.costume) || 0, chute: Number(settings.chute) || 0, fresh });
 }
 
 function onLobby(m) {
-  if (m.mapId) { settings.mapId = m.mapId; setMap(m.mapId); }
+  if (m.mapId) { settings.mapId = m.mapId; setMap(m.mapId, true); }
   G.lobby = m;
   G.busy = false;
   if (G.screen !== 'lobby') {
@@ -343,10 +409,46 @@ function onBusy(m) {
   $('startnow').textContent = 'START A NEW MATCH';
 }
 
+// Operator preview: tiny dedicated renderer, one static frame per change
+// (zero per-frame cost, no UI lag). Soldier + parachute canopy above.
+let opRenderer = null, opSoldier = null;
+function drawOperatorPreview() {
+  const canvas = $('oppreview');
+  if (!canvas) return;
+  const type = settings.charType, costume = Number(settings.costume) || 0, chute = Number(settings.chute) || 0;
+  $('oplabel').textContent = `${type[0].toUpperCase() + type.slice(1)} · ${COSTUMES[costume]} · ${CHUTES[chute].name} chute`;
+  try {
+    if (!opRenderer) {
+      opRenderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+      opRenderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+      opRenderer.scene = new THREE.Scene();
+      opRenderer.camera = new THREE.PerspectiveCamera(38, 220 / 270, 0.1, 50);
+      opRenderer.camera.position.set(2.6, 2.0, 5.2);
+      opRenderer.camera.lookAt(0, 1.55, 0);
+      opRenderer.scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x554a38, 1.15));
+      const sun = new THREE.DirectionalLight(0xffe2b0, 2.4);
+      sun.position.set(3, 5, 4);
+      opRenderer.scene.add(sun);
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.15, 0.09, 28), new THREE.MeshStandardMaterial({ color: 0x232a31, roughness: 0.6, metalness: 0.4 }));
+      disc.position.y = -0.045;
+      opRenderer.scene.add(disc);
+    }
+    if (opSoldier) { opRenderer.scene.remove(opSoldier.root); opSoldier.dispose(); }
+    opSoldier = new Soldier(costume, { type, chute });
+    opSoldier.setWeapon('ar');
+    opSoldier.pose(1, { state: ST.GROUND, crouch: false, sprint: false, ads: false, pitch: 0, speed: 0 });
+    opSoldier.showChute(true);
+    if (opSoldier.chute) { opSoldier.chute.scale.setScalar(0.7); opSoldier.chute.position.y = -1.15; }
+    opSoldier.root.rotation.y = Math.PI + 0.45; // face the preview camera
+    opRenderer.scene.add(opSoldier.root);
+    opRenderer.render(opRenderer.scene, opRenderer.camera);
+  } catch { /* preview is cosmetic; menu must never break */ }
+}
+
 function bindMenus() {
   const seg = (id, key, after) => {
     const el = $(id);
-    const paint = () => el.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === settings[key]));
+    const paint = () => el.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(settings[key])));
     el.addEventListener('click', (e) => {
       const v = e.target.dataset?.v;
       if (!v) return;
@@ -357,6 +459,10 @@ function bindMenus() {
     });
     paint();
   };
+  seg('chartype', 'charType', () => drawOperatorPreview());
+  seg('costume', 'costume', () => drawOperatorPreview());
+  seg('chute', 'chute', () => drawOperatorPreview());
+  drawOperatorPreview();
   seg('mode', 'mode');
   seg('variant', 'variant');
   seg('mapsel', 'mapId', (v) => setMap(v));
@@ -478,7 +584,7 @@ function startGame(m) {
   G.variant = m.variant ?? 'br';
   G.mapId = m.mapId ?? settings.mapId;
   settings.mapId = G.mapId;
-  setMap(G.mapId);
+  setMap(G.mapId, true);
   window.__blacktideNight = G.variant === 'night';
   env?.setNight?.(window.__blacktideNight);
   G.offset = m.time - now();
@@ -497,9 +603,10 @@ function startGame(m) {
   ticket.save(m.resume);
   G.token = m.resume;
   setLost(false);
-  const palette = entities.roster.get(m.id)?.palette ?? 0;
+  const meInfo = entities.roster.get(m.id);
+  const palette = meInfo?.palette ?? 0;
   if (selfSoldier) { scene.remove(selfSoldier.root); selfSoldier.dispose(); }
-  selfSoldier = new Soldier(palette);
+  selfSoldier = new Soldier(palette, { type: meInfo?.charType, chute: meInfo?.chute });
   selfSoldier.root.visible = false;
   scene.add(selfSoldier.root);
   vm.palette = palette;
@@ -528,6 +635,11 @@ function onSnapshot(m) {
   G.me = me;
   G.squad = m.squad;
   G.zone = m.z; G.redZone = m.rz ?? null;
+  if (G.redZone && G.me) {
+    const inside = Math.hypot(local.body.x - G.redZone[0], local.body.z - G.redZone[1]) < G.redZone[2];
+    if (inside && !G.inRedZone) hud.announce('⚠ RED ZONE', 'Artillery incoming — get out of the red circle');
+    G.inRedZone = inside;
+  } else G.inRedZone = false;
   G.contract = m.k ?? null;
   G.gul = m.g ?? null;
   G.view = m.view ?? null;
@@ -904,7 +1016,7 @@ function findInteraction() {
   for (const k of entities.contracts.values()) {
     if (near(k.x, k.y, k.z, 2.9) && !G.contract) return { type: 'contract', id: k.id, label: `Accept ${k.type.toUpperCase()} contract` };
   }
-  for (const [zx, zy, zz, tx, ty, tz] of [[10, 22, 5, 60, 8, 40], [60, 20, 40, 10, 9, 5], [-200, 18, 150, -150, 6, 110]]) {
+  for (const [zx, zy, zz, tx, ty, tz] of (map.ziplines ?? [])) {
     if (Math.hypot(b.x - zx, b.z - zz) < 3 && Math.abs(b.y - zy) < 4) return { type: 'zipline', to: [tx, ty, tz], label: 'Ride zipline' };
   }
   camera.getWorldDirection(fwd);
@@ -1464,7 +1576,7 @@ function frame() {
   requestAnimationFrame(frame);
   const t = now();
   const raw = t - last;
-  const dt = Math.min(0.1, Math.max(0.0005, raw));
+  let dt = Math.min(0.1, Math.max(0.0005, raw));
   last = t;
   frames++;
   fpsT += raw;
@@ -1483,15 +1595,21 @@ function frame() {
   }
   if ((pingT += raw) > 2) { pingT = 0; send({ t: 'latency', at: performance.now() }); }
 
+  if (G.screen !== 'game') { // menu preview at 30fps: UI stays responsive, GPU rests
+    frame._menuAcc = (frame._menuAcc ?? 0) + raw;
+    if (frame._menuAcc < 1 / 30) { input.endFrame(); return; }
+    dt = Math.min(0.1, frame._menuAcc); frame._menuAcc = 0;
+  }
   if (G.screen === 'game') gameFrame(dt, t);
   else menuFrame(dt, t);
+  built.birds?.update(t);
   effects.setScale((renderer.domElement.height / 2) / Math.tan((camera.fov * DEG) / 2));
   effects.update(dt, t, camera.position);
   built.grass.update(t, camera.position.y - map.height(camera.position.x, camera.position.z) < 40 ? camera.position : tmp2.set(1e5, 0, 1e5));
 
   const st = local.state;
   const showGun = G.screen === 'game' && !!G.me && !G.car && (st === ST.GROUND || st === ST.GULAG) && !G.scoped;
-  if (level === 2 && composer) {
+  if (level === 2 && composer && G.screen === 'game') {
     vmPass.enabled = showGun;
     composer.render(dt);
   } else {

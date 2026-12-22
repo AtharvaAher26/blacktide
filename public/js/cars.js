@@ -29,7 +29,9 @@ export class Cars {
     this.burnt = new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x2a2523, roughness: 0.95, metalness: 0.1 });
     this.root = new THREE.Group();
     scene.add(this.root);
+    this.cache = new Map(); // per-map car meshes: switching maps reattaches, never rebuilds
     this.buildList(map);
+    this.cache.set(map.mapId, this.list);
     this.reset();
   }
 
@@ -41,7 +43,13 @@ export class Cars {
   setMap(map, world) {
     this.map = map; this.world = world;
     while (this.root.children.length) this.root.remove(this.root.children[0]);
-    this.buildList(map);
+    if (this.cache.has(map.mapId)) {
+      this.list = this.cache.get(map.mapId);
+      for (const c of this.list) this.root.add(c.group);
+    } else {
+      this.buildList(map);
+      this.cache.set(map.mapId, this.list);
+    }
     this.reset();
   }
   build(spawn, id) {

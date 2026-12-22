@@ -13,6 +13,14 @@ export const ATTACHMENTS = {
   suppressor: { name: 'Suppressor', quiet: true, dmg: 0.96 },
 };
 
+export const CHAR_TYPES = ['male', 'female', 'other'];
+export const COSTUMES = ['Forest Camo', 'Desert Tan', 'Urban Grey', 'Ashen Ops'];
+export const CHUTES = [
+  { name: 'Ember', a: 0x2b3138, b: 0xc9962b },
+  { name: 'Crimson', a: 0x7a1f1f, b: 0xe8e3d8 },
+  { name: 'Viper', a: 0x1f3d2a, b: 0x9fd356 },
+  { name: 'Arctic', a: 0xdfe8ee, b: 0x3a6ea8 },
+];
 export const ST = { PLANE: 0, FREEFALL: 1, CHUTE: 2, GROUND: 3, DOWNED: 4, DEAD: 5, GULAG_WAIT: 6, GULAG: 7 };
 export const FL = { CROUCH: 1, SPRINT: 2, SLIDE: 4, ADS: 8, FIRING: 16, RELOADING: 32, PLATING: 64, AIR: 128, VEHICLE: 256, LEANL: 512, LEANR: 1024, TAC: 2048 };
 export const PERKS = { shadowstep:{name:'Shadowstep',desc:'Hidden from UAV/sensor while crouched'}, quickhands:{name:'Quick Hands',desc:'Faster reload, plates, equipment'}, longstride:{name:'Long Stride',desc:'Longer tactical sprint, faster slide'}, fieldmedic:{name:'Field Medic',desc:'Faster revive, extra plate space'} };
@@ -81,8 +89,8 @@ export const LOADOUTS = [
 
 export const ZONE_START_R = 430;
 export const ZONE_PHASES = [
-  { wait: 150, shrink: 90, r: 240, dps: 3 },
-  { wait: 110, shrink: 80, r: 150, dps: 5 },
+  { wait: 175, shrink: 95, r: 240, dps: 3 },
+  { wait: 125, shrink: 85, r: 150, dps: 5 },
   { wait: 90, shrink: 70, r: 88, dps: 8 },
   { wait: 75, shrink: 60, r: 42, dps: 12 },
   { wait: 60, shrink: 50, r: 18, dps: 16 },

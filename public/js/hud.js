@@ -26,7 +26,7 @@ export class HUD {
     this.bigCanvas = document.querySelector('#bigmap canvas');
   }
 
-  setMap(map, groundCanvas) { this.map = map; this.mapImage = this.buildMapImage(groundCanvas); }
+  setMap(map, groundCanvas, cachedImage) { this.map = map; this.mapImage = cachedImage ?? this.buildMapImage(groundCanvas); return this.mapImage; }
   buildMapImage(ground) {
     const S = 1280, K = S / (HALF * 2);
     const c = document.createElement('canvas');
@@ -447,7 +447,7 @@ export class HUD {
       g.fillRect(-3, -5, 6, 10);
       g.restore();
     }
-    if (state.redZone) { g.save(); g.beginPath(); g.arc(P(state.redZone[0]), P(state.redZone[1]), state.redZone[2] * scale, 0, 7); g.fillStyle = 'rgba(220,40,30,0.30)'; g.fill(); g.restore(); circle(state.redZone[0], state.redZone[1], state.redZone[2], '#ff3b30', 2.5); }
+    if (state.redZone) { const pulse = 0.26 + 0.16 * Math.sin(performance.now() / 180); g.save(); g.beginPath(); g.arc(P(state.redZone[0]), P(state.redZone[1]), state.redZone[2] * scale, 0, 7); g.fillStyle = `rgba(230,30,20,${pulse})`; g.fill(); g.restore(); circle(state.redZone[0], state.redZone[1], state.redZone[2], '#ff2015', 3.5); g.save(); g.fillStyle = '#fff'; g.font = `900 ${Math.max(9, 13 * scale * 2)}px system-ui`; g.textAlign = 'center'; g.fillText('⚠ RED ZONE', P(state.redZone[0]), P(state.redZone[1])); g.restore(); }
     for (const b of state.buys) icon(b[0], b[2], '$', '#6fe37a');
     for (const k of state.contracts) icon(k.x, k.z, k.type[0].toUpperCase(), '#f4c13d');
     for (const d of state.drops) icon(d.x, d.z, '▣', '#ff5a48');

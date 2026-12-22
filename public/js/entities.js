@@ -88,8 +88,15 @@ export class Entities {
 
   setMap(map, world) {
     this.map = map; this.world = world;
-    if (this.stationRoot) { this.scene.remove(this.stationRoot); }
-    this.buildStations();
+    this.stationCache ??= new Map();
+    if (this.stationRoot) this.scene.remove(this.stationRoot);
+    if (this.stationCache.has(map.mapId)) {
+      this.stationRoot = this.stationCache.get(map.mapId);
+      this.scene.add(this.stationRoot);
+    } else {
+      this.buildStations();
+      this.stationCache.set(map.mapId, this.stationRoot);
+    }
   }
   buildStations() {
     this.stationRoot = new THREE.Group();
@@ -141,7 +148,7 @@ export class Entities {
     for (const c of start.contracts) this.addContract(c);
   }
 
-  addRoster([id, name, squad, palette, bot]) { this.roster.set(id, { id, name, squad, palette, bot }); }
+  addRoster([id, name, squad, palette, bot, charType, chute]) { this.roster.set(id, { id, name, squad, palette, bot, charType: charType ?? 'male', chute: chute ?? 0 }); }
 
   // ---------- soldiers ----------
   push(time, list) {
@@ -152,7 +159,7 @@ export class Entities {
       let a = this.actors.get(id);
       if (!a) {
         const info = this.roster.get(id);
-        a = { id, soldier: new Soldier(info?.palette ?? 0), buf: [], x, y, z, yaw, pitch, state, flags, wid, speed: 0, step: 0, lastSeen: time };
+        a = { id, soldier: new Soldier(info?.palette ?? 0, { type: info?.charType, chute: info?.chute }), buf: [], x, y, z, yaw, pitch, state, flags, wid, speed: 0, step: 0, lastSeen: time };
         a.soldier.root.position.set(x, y, z);
         this.root.add(a.soldier.root);
         this.actors.set(id, a);
@@ -194,7 +201,7 @@ export class Entities {
       yaw = a.yaw;
       this.actors.delete(id);
     } else {
-      soldier = new Soldier(this.roster.get(id)?.palette ?? 0);
+      const ri = this.roster.get(id); soldier = new Soldier(ri?.palette ?? 0, { type: ri?.charType, chute: ri?.chute });
       this.root.add(soldier.root);
     }
     soldier.root.position.set(p[0], p[1], p[2]);

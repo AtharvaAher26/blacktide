@@ -87,7 +87,13 @@ export class Hub {
     const diff = Object.hasOwn(DIFFICULTY, m.diff) ? m.diff : 'regular';
     const variant = Object.hasOwn(VARIANTS, m.variant) ? m.variant : 'br';
     const mapId = Object.hasOwn(MAPS, m.mapId) ? m.mapId : 'kestrel';
-    c.joinInfo = { name: c.name, room, mode, diff, variant, mapId };
+    const look = {
+      charType: ['male', 'female', 'other'].includes(m.charType) ? m.charType : 'male',
+      palette: [0, 1, 2, 3].includes(m.costume) ? m.costume : 0,
+      chute: [0, 1, 2, 3].includes(m.chute) ? m.chute : 0,
+    };
+    c.look = look;
+    c.joinInfo = { name: c.name, room, mode, diff, variant, mapId, ...look };
     let target = null;
     const same = (x) => x.room === room && x.variant === variant && x.mapId === mapId && (room !== 'public' || x.mode === mode);
     for (const x of this.matches) if (same(x) && x.state === 'lobby' && x.clients.size < LOBBY_SIZE) target = x;
@@ -298,7 +304,7 @@ export class Match {
     for (const c of humans) {
       if (!squad || squad.members.length >= this.squadSize) squad = newSquad();
       squad.human = true;
-      c.actor = this.makeActor(c.name, c, squad);
+      c.actor = this.makeActor(c.name, c, squad, c.look ?? {});
     }
     while (this.actors.length < total) {
       if (!squad || squad.members.length >= this.squadSize) squad = newSquad();
@@ -371,7 +377,7 @@ export class Match {
       reloadT: 0, plateT: 0, nextShot: 0, fireUntil: 0, lastDamage: -99, lastHurtBy: null,
       downHp: 0, downedBy: null, reviveP: 0, reviver: null, selfReviving: false,
       gulagUsed: false, gulag: null, gulagAt: 0, history: [], tpSeq: 0, lastMoveT: 0, budget: 8, diedAt: 0,
-      palette: Math.floor(this.rand() * 4), pingAt: 0, gulagWins: 0, car: null, seat: 0, ranOverAt: -9, ...extra,
+      palette: Math.floor(this.rand() * 4), charType: ['male', 'female', 'other'][Math.floor(this.rand() * 3)], chute: Math.floor(this.rand() * 4), pingAt: 0, gulagWins: 0, car: null, seat: 0, ranOverAt: -9, ...extra,
     };
     if (a.bot) {
       a.cash = Math.floor(this.rand() * 20) * 100;
@@ -390,6 +396,7 @@ export class Match {
     if (!bot) bot = this.actors.find((m) => isBot(m) && m.state === ST.PLANE && !m.squad.human);
     if (!bot) { send(c, { t: 'busy', room: this.room }); return; }
     bot.name = c.name;
+    if (c.look) Object.assign(bot, c.look);
     bot.bot = false;
     bot.client = c;
     bot.ai = null;
@@ -405,7 +412,7 @@ export class Match {
       t: 'start', resume: (a.resume ??= randomUUID()), resumed,
       drops: this.drops.map((d) => [d.id, r2(d.x), r2(d.y), r2(d.z), r2(Math.max(0, d.landAt - this.time)), d.used.has(a.id) ? 1 : 0]),
       id: a.id, squad: a.squad.id, mode: this.mode, variant: this.variant, mapId: this.mapId, plane: this.plane, time: r2(this.time), room: this.room,
-      roster: this.actors.map((x) => [x.id, x.name, x.squad.id, x.palette, x.bot ? 1 : 0]),
+      roster: this.actors.map((x) => [x.id, x.name, x.squad.id, x.palette, x.bot ? 1 : 0, x.charType ?? 'male', x.chute ?? 0]),
       loot: [...this.loot.values()].map(packLoot),
       crates: this.crates.map((cr) => [cr.id, r2(cr.x), r2(cr.y), r2(cr.z), cr.open ? 1 : 0]),
       contracts: this.contracts.filter((k) => !k.taken).map((k) => [k.id, r2(k.x), r2(k.y), r2(k.z), k.type]),
@@ -738,7 +745,7 @@ export class Match {
       }
       if (target) {
         let dmg = def.dmg * RARITY[w.rarity].mult * falloff(best) * (head ? def.head : 1) * (w.att?.includes('suppressor') ? 0.96 : 1);
-        if (a.bot) dmg *= isBot(target) ? (this.variant === 'arena' || this.variant === 'tdm' ? 0.6 : this.time < 180 ? 0.3 : this.time < 420 ? 0.45 : 0.6) : this.diff.dmgScale;
+        if (a.bot) dmg *= isBot(target) ? (this.variant === 'arena' || this.variant === 'tdm' ? 0.6 : this.time < 340 ? 0.2 : this.time < 620 ? 0.34 : 0.52) : this.diff.dmgScale;
         const acc = hits.get(target) ?? { dmg: 0, head: false };
         acc.dmg += dmg;
         acc.head ||= head;

@@ -1050,8 +1050,110 @@ export function generateMap(seed = MAP_SEED, mapId = 'kestrel') {
     }
   }
 
+
+  // ---------- adventure POIs (all maps, own names/art) ----------
+  // Cave, waterfall, lookout + zipline towers, abandoned camp, river
+  // crossing and a treasure cache. Collision boxes for anything solid;
+  // loot/crates reward the detour. Footprints keep trees/roads clear.
+  const adventure = [];
+  const ziplines = [[10, 22, 5, 60, 8, 40], [60, 20, 40, 10, 9, 5], [-200, 18, 150, -150, 6, 110]];
+  { // GRANITE CAVE — rock arch chamber west of the quarry road
+    const cx = -185, cz = 28, b = height(cx, cz);
+    cbox(cx - 5.2, b - 0.4, cz, 3.2, 7.5, 11, 'stone');
+    cbox(cx + 5.2, b - 0.4, cz, 3.2, 7.5, 11, 'stone');
+    cbox(cx, b - 0.4, cz - 5.2, 13.6, 7.5, 3.0, 'stone'); // back wall
+    cbox(cx, b + 5.6, cz, 13.6, 2.2, 13.4, 'stone'); // roof slab
+    deco(cx - 3.4, b + 0.02, cz - 3.4, cx + 3.4, b + 0.14, cz + 4.6, 'mud'); // cave floor
+    for (let i = 0; i < 7; i++) cyl(cx - 3 + i, b + 4.1, cz - 2.5 + (i % 3) * 2.4, 0.16, 1.5, 'stone'); // stalactites
+    crateSpots.push([cx - 2.2, b + 0.14, cz - 2.4, 1]);
+    lootSpots.push([cx + 2.2, b + 0.14, cz - 2.2, 'high'], [cx, b + 0.14, cz + 1.8, 'high']);
+    footprints.push([cx - 7.5, cz - 7.5, cx + 7.5, cz + 7.5, 'prop']);
+    adventure.push({ id: 'cave', name: 'GRANITE CAVE', x: cx, z: cz });
+  }
+  { // HEADWATER FALLS — cliff + falling water into the river lake
+    const cx = -38, cz = 152, b = height(cx, cz);
+    cbox(cx - 4.6, b - 0.4, cz - 2, 3.4, 9, 7, 'stone');
+    cbox(cx + 4.6, b - 0.4, cz - 2, 3.4, 9, 7, 'stone');
+    cbox(cx, b + 7.4, cz - 2.6, 12.6, 2.0, 5.6, 'stone');
+    for (let i = 0; i < 4; i++) deco(cx - 2.4 + i * 1.35, b - 3.4, cz + 0.9, cx - 1.5 + i * 1.35, b + 7.5, cz + 1.25, 'glass'); // falls
+    deco(cx - 3.6, b - 3.9, cz + 1.0, cx + 3.6, b - 3.55, cz + 6.4, 'glass'); // plunge pool sheen
+    deco(cx - 2.8, b - 3.4, cz + 1.6, cx + 2.8, b - 2.9, cz + 4.6, 'white'); // mist foam
+    lootSpots.push([cx + 6.4, 0, cz + 4, 'ground'], [cx - 6.4, 0, cz + 4, 'ground']);
+    crateSpots.push([cx + 7.6, height(cx + 7.6, cz - 1), cz - 1, 1]);
+    footprints.push([cx - 7, cz - 6, cx + 7, cz + 7, 'prop']);
+    adventure.push({ id: 'falls', name: 'HEADWATER FALLS', x: cx, z: cz });
+  }
+  { // RIDGE LOOKOUT — climbable tower, zipline down to the east woods
+    const cx = 0, cz = -118, b = height(cx, cz), top = b + 10.5;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) cbox(cx + sx * 2.2, b - 0.3, cz + sz * 2.2, 0.42, 10.8, 0.42, 'log');
+    for (let i = 0; i < 12; i++) addBox(cx - 2.0, b + i * 0.86, cz + 2.55 - i * 0.36, cx - 0.7, b + i * 0.86 + 0.22, cz + 2.9 - i * 0.36, 'wood'); // stair flight
+    addBox(cx - 3.1, top, cz - 3.1, cx + 3.1, top + 0.3, cz + 3.1, 'wood'); // platform
+    for (const [x0, z0, x1, z1] of [[cx - 3.1, cz - 3.1, cx + 3.1, cz - 2.85], [cx - 3.1, cz + 2.85, cx - 0.6, cz + 3.1], [cx - 3.1, cz - 3.1, cx - 2.85, cz + 3.1], [cx + 2.85, cz - 3.1, cx + 3.1, cz + 3.1]])
+      addBox(x0, top + 0.3, z0, x1, top + 1.25, z1, 'log'); // rails (gap at stair + zipline side)
+    decor.push({ type: 'gable', x0: cx - 3.7, z0: cz - 3.7, x1: cx + 3.7, z1: cz + 3.7, y: top + 3.1, h: 1.8, along: 'x', mat: 'rooftile' });
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) cyl(cx + sx * 2.9, top + 0.3, cz + sz * 2.9, 0.09, 2.8, 'log');
+    lootSpots.push([cx + 1.6, top + 0.36, cz - 1.6, 'high']);
+    crateSpots.push([cx + 4.6, height(cx + 4.6, cz + 3), cz + 3, 1]);
+    footprints.push([cx - 4, cz - 4, cx + 4, cz + 4.6, 'prop']);
+    // zipline tower pair: lookout platform -> east woods landing post
+    const lx = 64, lz = -52, lb = height(lx, lz);
+    cbox(lx, lb - 0.3, lz, 0.5, 7.2, 0.5, 'log');
+    addBox(lx - 1.6, lb + 6.9, lz - 1.6, lx + 1.6, lb + 7.2, lz + 1.6, 'wood');
+    footprints.push([lx - 2, lz - 2, lx + 2, lz + 2, 'prop']);
+    ziplines.push([cx + 2.4, top + 1.6, cz, lx, lb + 7.6, lz], [lx, lb + 7.6, lz, cx + 2.4, top + 1.6, cz]);
+    for (let i = 0; i <= 22; i++) { // cable segments (visual)
+      const t = i / 22, x = cx + 2.4 + (lx - cx - 2.4) * t, z = cz + (lz - cz) * t;
+      const y = (top + 2.6) + (lb + 8.6 - top - 2.6) * t - Math.sin(t * Math.PI) * 2.2;
+      deco(x - 0.05, y, z - 0.05, x + 0.05, y + 0.09, z + 0.05, 'darkmetal');
+    }
+    adventure.push({ id: 'lookout', name: 'RIDGE LOOKOUT', x: cx, z: cz });
+  }
+  { // ABANDONED CAMP — tents, campfire, supply cache in the east woods
+    const cx = 122, cz = 62, b = height(cx, cz);
+    for (const [tx, tz, mat] of [[cx - 5, cz - 3, 'olive'], [cx + 4.6, cz + 3.4, 'sign_teal'], [cx + 1, cz - 6.4, 'hay']]) {
+      const tb = height(tx, tz);
+      cbox(tx, tb - 0.1, tz, 3.4, 0.5, 4.2, mat);
+      decor.push({ type: 'gable', x0: tx - 1.9, z0: tz - 2.3, x1: tx + 1.9, z1: tz + 2.3, y: tb + 0.4, h: 1.7, along: 'z', mat });
+      deco(tx - 0.55, tb, tz + 2.12, tx + 0.55, tb + 1.5, tz + 2.24, 'scorched'); // tent mouth
+    }
+    for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.28; cbox(cx + Math.cos(a) * 1.15, b - 0.05, cz + Math.sin(a) * 1.15, 0.55, 0.42, 0.55, 'stone'); }
+    deco(cx - 0.7, b + 0.05, cz - 0.16, cx + 0.7, b + 0.3, cz + 0.16, 'log');
+    deco(cx - 0.16, b + 0.28, cz - 0.7, cx + 0.16, b + 0.5, cz + 0.7, 'scorched');
+    deco(cx - 0.34, b + 0.5, cz - 0.34, cx + 0.34, b + 1.05, cz + 0.34, 'sign_yellow'); // fire glow block
+    crateSpots.push([cx - 2.6, height(cx - 2.6, cz + 4.6), cz + 4.6, 1], [cx + 6.8, height(cx + 6.8, cz - 2), cz - 2, 1]);
+    lootSpots.push([cx + 2.4, 0, cz + 1.6, 'ground'], [cx - 3.4, 0, cz - 0.6, 'ground']);
+    footprints.push([cx - 8.5, cz - 9.5, cx + 8.5, cz + 8, 'prop']);
+    adventure.push({ id: 'camp', name: 'ABANDONED CAMP', x: cx, z: cz });
+  }
+  { // RIVER CROSSING — rope-and-plank footbridge + stepping stones
+    const cx = -150, cz = 80;
+    for (let i = 0; i < 11; i++) {
+      const t = i / 10, x = cx - 11 + t * 22, z = cz + 6 - t * 12;
+      const y = 1.55 + Math.sin(t * Math.PI) * 0.85;
+      deco(x - 1.05, y, z - 0.85, x + 1.05, y + 0.16, z + 0.85, 'wood');
+      if (i % 2 === 0) { deco(x - 0.06, y + 0.85, z - 0.95, x + 0.06, y + 0.97, z - 0.83, 'log'); deco(x - 0.06, y + 0.85, z + 0.83, x + 0.06, y + 0.97, z + 0.95, 'log'); }
+    }
+    for (const [sx, sz] of [[-136, 92], [-141, 88], [-146, 84], [-156, 76], [-161, 72]]) {
+      const sb = Math.max(height(sx, sz), -0.4);
+      cbox(sx, sb, sz, 1.7, 1.15, 1.7, 'stone'); // stepping stone (standable)
+    }
+    lootSpots.push([cx - 13.5, 0, cz + 8.5, 'ground']);
+    adventure.push({ id: 'crossing', name: 'RIVER CROSSING', x: cx, z: cz });
+  }
+  { // TREASURE CACHE — buried stash in the north-west forest
+    const cx = -92, cz = -62, b = height(cx, cz);
+    deco(cx - 2.6, b, cz - 2.6, cx + 2.6, b + 0.55, cz + 2.6, 'mud');
+    deco(cx - 1.7, b + 0.45, cz - 1.7, cx + 1.7, b + 0.95, cz + 1.7, 'mud');
+    cbox(cx, b + 0.8, cz, 1.5, 0.85, 1.1, 'crate');
+    deco(cx - 0.78, b + 1.62, cz - 0.58, cx + 0.78, b + 1.8, cz + 0.58, 'yellow'); // gold lid
+    crateSpots.push([cx + 2.8, height(cx + 2.8, cz + 1.6), cz + 1.6, 1]);
+    lootSpots.push([cx - 2.4, 0, cz + 2.2, 'ground'], [cx + 0.4, b + 1.85, cz, 'high']);
+    footprints.push([cx - 3.4, cz - 3.4, cx + 3.4, cz + 3.4, 'prop']);
+    adventure.push({ id: 'cache', name: 'TREASURE CACHE', x: cx, z: cz });
+  }
+
   // ---------- vegetation ----------
-  for (let i = 0; i < 6000 && trees.length < Math.round(1100 * theme.veg); i++) {
+  for (let i = 0; i < 9000 && trees.length < Math.round(1500 * theme.veg); i++) {
     const x = (rng() - 0.5) * 590, z = (rng() - 0.5) * 590;
     const h = height(x, z);
     if (h < 1.6) continue;
@@ -1067,7 +1169,7 @@ export function generateMap(seed = MAP_SEED, mapId = 'kestrel') {
     trees.push({ x, y: h, z, s: 0.8 + rng() * 0.7, a: rng() * 6.28, t });
   }
   for (const t of trees) addBox(t.x - 0.26, t.y - 0.5, t.z - 0.26, t.x + 0.26, t.y + 5 * t.s, t.z + 0.26, 'trunk', { hidden: true });
-  for (let i = 0; i < 1200 && rocks.length < 260; i++) {
+  for (let i = 0; i < 1800 && rocks.length < 340; i++) {
     const x = (rng() - 0.5) * 610, z = (rng() - 0.5) * 610;
     const h = height(x, z);
     if (h < -0.6 || overlapsFoot(x - 3, z - 3, x + 3, z + 3) || nearRoad(x, z, 4.5)) continue;
@@ -1078,7 +1180,7 @@ export function generateMap(seed = MAP_SEED, mapId = 'kestrel') {
     const w = r.s * 0.82;
     addBox(r.x - w, r.y - 1, r.z - w, r.x + w, r.y + r.s * 0.78, r.z + w, 'rockbox', { hidden: true });
   }
-  for (let i = 0; i < 4000 && bushes.length < Math.round(1100 * theme.bush); i++) {
+  for (let i = 0; i < 6000 && bushes.length < Math.round(1450 * theme.bush); i++) {
     const x = (rng() - 0.5) * 600, z = (rng() - 0.5) * 600;
     const h = height(x, z);
     if (h < 1.3 || overlapsFoot(x - 1, z - 1, x + 1, z + 1) || nearRoad(x, z, 4.5)) continue;
@@ -1181,6 +1283,6 @@ export function generateMap(seed = MAP_SEED, mapId = 'kestrel') {
   return {
     seed, mapId, theme, heights, height, boxes, decor, trees, rocks, bushes, roads, pois, districts: pois,
     river: RIVER, bridges: BRIDGES, tunnel: TUNNEL,
-    windows, lootSpots: loot, crateSpots: crates, buyStations, contractSpots, gulags, footprints, cars, vehicles, interiors,
+    windows, lootSpots: loot, crateSpots: crates, buyStations, contractSpots, gulags, footprints, cars, vehicles, interiors, adventure, ziplines,
   };
 }

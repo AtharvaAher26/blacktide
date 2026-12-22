@@ -128,7 +128,7 @@ function perceive(match, a) {
   const sniper = a.weapons[a.cur]?.id === 'sniper';
   const range = (sniper ? 130 : 55) + ai.skill * 40;
   // bots loot first: early on they only pick close fights with each other
-  const botRange = match.variant === 'arena' || match.variant === 'tdm' ? range : match.time < 150 ? 14 : match.time < 300 ? 28 : match.time < 480 ? 45 : range;
+  const botRange = match.variant === 'arena' || match.variant === 'tdm' ? range : match.time < 300 ? 12 : match.time < 500 ? 24 : match.time < 680 ? 40 : range;
   const list = [];
   // focus fire: whoever a squadmate is already shooting counts as closer
   const mateTargets = [];
@@ -223,7 +223,7 @@ function decide(match, a) {
   // geared) looting wins; errands take over once geared / after ~180 s.
   const task = errand(match, a, leader);
   const geared = Math.min(value(a.weapons[0]), value(a.weapons[1])) >= 3 && a.plates >= 2;
-  if (task && (match.time > 180 || geared)) { setTask(match, a, task); return; }
+  if (task && (match.time > 240 || geared)) { setTask(match, a, task); return; }
 
   if (leader && Math.hypot(leader.x - a.x, leader.z - a.z) > 16) {
     setGoal(ai, leader.x + (a.id % 3) * 2 - 2, leader.z + (a.id % 2) * 3 - 1.5, 'follow');
@@ -271,7 +271,7 @@ function decide(match, a) {
 
   if (task) { setTask(match, a, task); return; }
 
-  if (!leader && match.time > 150 && match.aliveSquads().length <= 6 && ai.goalKind !== 'hunt') {
+  if (!leader && match.time > 240 && match.aliveSquads().length <= 6 && ai.goalKind !== 'hunt') {
     // endgame: close in on the nearest survivors instead of hiding
     let best = null, bd = 1e9;
     for (const t of match.actors) {

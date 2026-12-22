@@ -86,12 +86,15 @@ export function createEnvironment(scene, renderer, theme = null) {
 
   // image-based light from the sky itself; regenerated when night toggles
   const pmrem = new THREE.PMREMGenerator(renderer);
+  const envCache = new Map(); // PMREM bake is expensive; day/night only
   const bakeEnv = (night) => {
-    const envScene = new THREE.Scene();
-    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(100, 32, 20), skyMaterial(night)));
-    const tex = pmrem.fromScene(envScene, 0.02, 0.1, 500).texture;
-    scene.environment?.dispose();
-    scene.environment = tex;
+    const key = night ? 1 : 0;
+    if (!envCache.has(key)) {
+      const envScene = new THREE.Scene();
+      envScene.add(new THREE.Mesh(new THREE.SphereGeometry(100, 32, 20), skyMaterial(night)));
+      envCache.set(key, pmrem.fromScene(envScene, 0.02, 0.1, 500).texture);
+    }
+    scene.environment = envCache.get(key);
   };
   bakeEnv(nightF);
 
@@ -384,7 +387,7 @@ function buildTerrain(map, canvas) {
   const t = new THREE.CanvasTexture(canvas);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
-  const mat = new THREE.MeshStandardMaterial({ map: t, roughness: 0.97, metalness: 0 });
+  const mat = new THREE.MeshStandardMaterial({ map: t, roughness: 0.97, metalness: 0 }); mat.userData.own = true;
   const detail = detailTexture();
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.detailMap = { value: detail };
@@ -581,7 +584,7 @@ function lumpy(radius, detail, amount, rnd) {
 function buildVegetation(map) {
   const rnd = makeRng(12);
   const group = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, metalness: 0, flatShading: true, envMapIntensity: 0.5 });
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, metalness: 0, flatShading: true, envMapIntensity: 0.5 }); mat.userData.own = true;
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
   const instanced = (geo, items, fn, shadow = true) => {
@@ -661,7 +664,7 @@ function createGrass(map) {
   const geo = mergeGeometries([quad, quad.clone().rotateY(Math.PI / 3), quad.clone().rotateY((Math.PI * 2) / 3)]);
   const nrm = geo.attributes.normal;
   for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, 0, 1, 0);
-  const mat = new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.45, side: THREE.DoubleSide, color: 0xffffff });
+  const mat = new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.45, side: THREE.DoubleSide, color: 0xffffff }); mat.userData.own = true; mat.userData.keepMap = true;
   const uniforms = { time: { value: 0 } };
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.time = uniforms.time;
@@ -753,7 +756,7 @@ function buildWindows(map) {
   const mat = new THREE.MeshPhysicalMaterial({
     color: 0x9fc8dc, transparent: true, opacity: 0.32, roughness: 0.08, metalness: 0.1,
     envMapIntensity: 1.6, depthWrite: false, side: THREE.DoubleSide,
-  });
+  }); mat.userData.own = true;
   const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, wins.length));
   const dummy = new THREE.Object3D();
   const place = (w, hide) => {
@@ -775,8 +778,9 @@ function buildWindows(map) {
   };
 }
 
+let SHARED_MATS = null; // painted canvas textures are map-independent: build once
 export function buildWorld(scene, map) {
-  const mats = createMaterials();
+  const mats = SHARED_MATS ??= createMaterials();
   const groundCanvas = groundTexture(map);
   const group = new THREE.Group();
   group.add(buildTerrain(map, groundCanvas));
@@ -787,14 +791,55 @@ export function buildWorld(scene, map) {
   group.add(buildVegetation(map));
   const grass = createGrass(map);
   group.add(grass.mesh);
+  const birds = createBirds();
+  group.add(birds.mesh);
   scene.add(group);
   const dispose = () => {
     scene.remove(group);
     group.traverse((o) => {
       o.geometry?.dispose?.();
       const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
-      for (const m of ms) { for (const k of ['map', 'bumpMap', 'roughnessMap', 'normalMap']) m[k]?.dispose?.(); m.dispose?.(); }
+      // shared materials/textures (building set, cars, grass/detail) survive
+      for (const m of ms) if (m.userData.own) { if (!m.userData.keepMap) m.map?.dispose?.(); m.dispose?.(); }
     });
   };
-  return { grass, groundCanvas, mats, group, dispose, windows };
+  return { grass, groundCanvas, mats, group, dispose, windows, birds };
+}
+
+// Ambient birds: one instanced mesh, 26 birds circling in 3 flocks.
+// Matrix update per frame is trivial; no per-bird draw calls.
+function createBirds() {
+  const body = new THREE.ConeGeometry(0.16, 0.85, 5).rotateX(Math.PI / 2);
+  const wingL = new THREE.PlaneGeometry(1.15, 0.34).translate(-0.58, 0, 0);
+  const wingR = new THREE.PlaneGeometry(1.15, 0.34).translate(0.58, 0, 0);
+  const geo = mergeGeometries([body.toNonIndexed(), wingL.toNonIndexed(), wingR.toNonIndexed()]);
+  const mat = new THREE.MeshBasicMaterial({ color: 0x1c242c, side: THREE.DoubleSide });
+  mat.userData.own = true;
+  const N = 26;
+  const mesh = new THREE.InstancedMesh(geo, mat, N);
+  mesh.frustumCulled = false;
+  const flocks = [
+    { cx: -120, cy: 62, cz: 60, r: 95, sp: 0.045, n: 10 },
+    { cx: 90, cy: 74, cz: -70, r: 120, sp: -0.036, n: 9 },
+    { cx: 10, cy: 55, cz: 170, r: 80, sp: 0.055, n: 7 },
+  ];
+  const dummy = new THREE.Object3D();
+  let lastT = -1;
+  return {
+    mesh,
+    update(t) {
+      if (Math.abs(t - lastT) < 0.033) return; // 30 Hz is plenty for birds
+      lastT = t;
+      let i = 0;
+      for (const f of flocks) for (let k = 0; k < f.n; k++, i++) {
+        const a = t * f.sp * 6.28 + k * 0.55;
+        const r = f.r + Math.sin(k * 2.7) * 14;
+        dummy.position.set(f.cx + Math.cos(a) * r, f.cy + Math.sin(t * 0.7 + k) * 3.2, f.cz + Math.sin(a) * r);
+        dummy.rotation.set(0, -a + (f.sp > 0 ? 0 : Math.PI), Math.sin(t * 7 + k * 1.7) * 0.45); // flap roll
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    },
+  };
 }

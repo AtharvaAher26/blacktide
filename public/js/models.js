@@ -1,7 +1,7 @@
 // Weapon and soldier models, plus the aircraft.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { RARITY } from '../../shared/config.js';
+import { RARITY, CHUTES } from '../../shared/config.js';
 import { rig, makeModel, solveLimb, rollTo, turnAbout } from './rig.js';
 
 export { rig, loadRig } from './rig.js';
@@ -205,21 +205,21 @@ export function gunMesh(id, rarity) {
 }
 
 // ---------- soldiers ----------
-let canopyGeo = null;
-function canopy() {
-  if (canopyGeo) return canopyGeo;
+const canopyCache = [];
+function canopy(skin = 0) {
+  if (canopyCache[skin]) return canopyCache[skin];
   const g = new THREE.SphereGeometry(2.3, 18, 5, 0, Math.PI * 2, 0, Math.PI * 0.34).toNonIndexed();
   g.scale(1.1, 0.75, 0.62);
   const p = g.attributes.position;
   const col = new Float32Array(p.count * 3);
   for (let i = 0; i < p.count; i += 3) {
     const a = Math.atan2(p.getZ(i) + p.getZ(i + 1) + p.getZ(i + 2), p.getX(i) + p.getX(i + 1) + p.getX(i + 2));
-    tmpColor.set(Math.floor(((a + Math.PI) / (Math.PI * 2)) * 12) % 2 ? 0x2b3138 : 0xc9962b);
+    tmpColor.set(Math.floor(((a + Math.PI) / (Math.PI * 2)) * 12) % 2 ? CHUTES[skin].a : CHUTES[skin].b);
     for (let j = 0; j < 3; j++) col.set([tmpColor.r, tmpColor.g, tmpColor.b], (i + j) * 3);
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.translate(0, -1.4, 0);
-  canopyGeo = g;
+  canopyCache[skin] = g;
   return g;
 }
 const canopyMat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 });
@@ -227,9 +227,10 @@ const lineMat = new THREE.LineBasicMaterial({ color: 0x15181b });
 
 // a whole standing soldier baked into one static mesh, so a distant one costs a single draw call
 const farCache = [];
-function farGeometry(palette) {
-  if (farCache[palette]) return farCache[palette];
-  const s = new Soldier(palette);
+function farGeometry(palette, type = 'male') {
+  const key = palette + ':' + type;
+  if (farCache[key]) return farCache[key];
+  const s = new Soldier(palette, { type });
   s.setWeapon('ar');
   s.pose(1, { state: 3, crouch: false, sprint: false, ads: false, pitch: 0, speed: 0 });
   s.root.updateMatrixWorld(true);
@@ -252,9 +253,9 @@ function farGeometry(palette) {
   body.computeVertexNormals();
   const list = [body];
   for (const part of [rig.guns.ar.geo, rig.guns.ar.mag]) if (part) list.push(part.clone().applyMatrix4(s.gun.matrixWorld));
-  farCache[palette] = mergeGeometries(list);
+  farCache[key] = mergeGeometries(list);
   s.dispose();
-  return farCache[palette];
+  return farCache[key];
 }
 
 const UP = new V3(0, 1, 0);
@@ -277,9 +278,11 @@ const HOLD = {
 };
 
 export class Soldier {
-  constructor(palette = 0) {
+  constructor(palette = 0, look = {}) {
     const { model, mesh, bones } = makeModel(palette);
     this.palette = palette % rig.geo.length;
+    this.charType = ['male', 'female', 'other'].includes(look.type) ? look.type : 'male';
+    this.chuteSkin = [0, 1, 2, 3].includes(look.chute) ? look.chute : 0;
     this.mesh = mesh;
     this.bones = bones;
     this.rest = Object.values(bones).map((b) => ({ b, p: b.position.clone(), q: b.quaternion.clone() }));
@@ -290,7 +293,11 @@ export class Soldier {
     const flip = new THREE.Group(); // the source model faces +z, the game -z
     flip.rotation.y = Math.PI;
     flip.scale.setScalar(rig.scale);
+    // operator variants: proportions + hair silhouette (same rig/animations)
+    if (this.charType === 'female') flip.scale.multiply(new V3(0.9, 0.965, 0.92));
+    else if (this.charType === 'other') flip.scale.multiply(new V3(0.94, 1.015, 0.94));
     flip.add(model);
+    this.addHair(bones);
     this.tilt.add(flip);
     this.gun = new THREE.Group();
     this.body.add(this.tilt, this.gun);
@@ -312,6 +319,27 @@ export class Soldier {
     this.deadT = 0;
   }
 
+  addHair(bones) {
+    const head = bones.Head;
+    if (!head) return;
+    const mat = new THREE.MeshStandardMaterial({ color: this.charType === 'female' ? 0x2a1c12 : this.charType === 'other' ? 0x3d2b5c : 0x1d1a16, roughness: 0.95 });
+    const parts = [];
+    if (this.charType === 'female') { // ponytail down the back (model faces +z pre-flip)
+      const tail = new THREE.CylinderGeometry(0.07, 0.035, 0.66, 7);
+      tail.translate(0, -0.22, -0.24); tail.rotateX(0.22);
+      const bun = new THREE.SphereGeometry(0.085, 10, 8); bun.translate(0, 0.1, -0.13);
+      parts.push(tail, bun);
+    } else if (this.charType === 'other') { // mohawk fin
+      const fin = new THREE.BoxGeometry(0.035, 0.17, 0.34); fin.translate(0, 0.17, 0.01);
+      parts.push(fin);
+    } else { // short crop under helmet line
+      const cap = new THREE.SphereGeometry(0.145, 12, 7, 0, Math.PI * 2, 0, 1.25);
+      cap.scale(1, 0.82, 1.08); cap.translate(0, 0.045, -0.01);
+      parts.push(cap);
+    }
+    for (const g of parts) { const m = new THREE.Mesh(g, mat); m.castShadow = true; head.add(m); }
+  }
+
   setWeapon(id) {
     if (id === this.gunId) return;
     this.gunId = id;
@@ -324,7 +352,7 @@ export class Soldier {
 
   setLod(far) {
     if (far && !this.far) {
-      this.far = new THREE.Mesh(farGeometry(this.palette), clothMaterial);
+      this.far = new THREE.Mesh(farGeometry(this.palette, this.charType), clothMaterial);
       this.far.castShadow = !!this.shadows;
       this.root.add(this.far);
     }
@@ -345,7 +373,7 @@ export class Soldier {
   showChute(on) {
     if (on && !this.chute) {
       this.chute = new THREE.Group();
-      const top = new THREE.Mesh(canopy(), canopyMat);
+      const top = new THREE.Mesh(canopy(this.chuteSkin), canopyMat);
       top.position.y = 4.6;
       const pts = [];
       for (const [x, z] of [[-2.1, -0.9], [2.1, -0.9], [-2.1, 0.9], [2.1, 0.9], [-1.2, -1.2], [1.2, -1.2], [-1.2, 1.2], [1.2, 1.2]]) pts.push(new V3(x, 4.15, z), new V3(Math.sign(x) * 0.27, 1.95, 0));

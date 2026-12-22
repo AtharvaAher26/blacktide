@@ -396,7 +396,7 @@ function reliefTexture(mapTex) {
     o[i + 3] = 255;
   }
   g.putImageData(out, 0, 0);
-  return tex(c, false);
+  return (_detailTexture = tex(c, false));
 }
 
 export function createMaterials() {
@@ -422,7 +422,9 @@ export function createMaterials() {
   return out;
 }
 
+let _detailTexture = null;
 export function detailTexture() {
+  if (_detailTexture) return _detailTexture;
   const [c, g] = canvas(256);
   g.fillStyle = '#808080';
   g.fillRect(0, 0, 256, 256);
@@ -437,10 +439,12 @@ export function detailTexture() {
     g.lineTo(x + (rng() - 0.5) * 4, y - 2 - rng() * 6);
     g.stroke();
   }
-  return tex(c, false);
+  return (_detailTexture = tex(c, false));
 }
 
+let _waterNormal = null;
 export function waterNormal() {
+  if (_waterNormal) return _waterNormal;
   const N = 256;
   const [c, g] = canvas(N);
   const img = g.createImageData(N, N);
@@ -462,7 +466,7 @@ export function waterNormal() {
     }
   }
   g.putImageData(img, 0, 0);
-  return tex(c, false);
+  return (_waterNormal = tex(c, false));
 }
 
 export function glowTexture(inner = 'rgba(255,255,255,1)', mid = 'rgba(255,200,90,0.7)') {
@@ -542,7 +546,9 @@ export function iconTexture(char, color) {
   return tex(c);
 }
 
+let _grassTexture = null;
 export function grassTexture() {
+  if (_grassTexture) return _grassTexture;
   const [c, g] = canvas(128);
   for (let i = 0; i < 26; i++) {
     const x = 12 + rng() * 104, h = 50 + rng() * 72, lean = (rng() - 0.5) * 34;
@@ -558,5 +564,5 @@ export function grassTexture() {
   }
   const t = tex(c);
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
-  return t;
+  return (_grassTexture = t);
 }

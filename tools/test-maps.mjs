@@ -19,6 +19,8 @@ for (const mapId of MAP_IDS) {
     if (path?.length) entered++;
   }
   check(`${mapId} nav building entry`, entered >= sampled - 1, `${entered}/${sampled}`);
+  check(`${mapId} adventure POIs`, map.adventure?.length === 6 && map.ziplines?.length >= 5 && map.trees.length >= 200,
+    `adv=${map.adventure?.map((a) => a.id).join(',')} trees=${map.trees.length} bushes=${map.bushes.length}`);
   const m = new Match(fakeHub, 'test', 'quads', 'regular', 'br', mapId);
   const c = fakeClient('Tester'); m.addClient(c); m.start();
   check(`${mapId} roster 100`, m.actors.length === 100 && m.mapId === mapId);

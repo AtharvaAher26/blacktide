@@ -20,6 +20,7 @@
   <div id="loadtext">Building the island…</div>
 </div>
 
+<div id="maploading" class="hidden">LOADING…</div>
 <div id="menu" class="screen hidden">
   <header class="topbar"><div class="topbrand"><span class="mark"></span>BLACKTIDE</div><nav><span class="on">PLAY</span><span>OPERATOR</span><span>LOADOUT</span><span>SEASON 01</span></nav><div class="serverpill"><i></i><span id="servermap">KESTREL ISLAND</span> · ONLINE</div></header>
   <div class="menu-left">
@@ -30,6 +31,15 @@
       <div class="herostats"><span><b>100</b>OPERATORS</span><span><b>4</b>MAPS</span><span><b>10–15</b>MIN MATCH</span></div>
     </div>
     <label>CALLSIGN<input id="name" maxlength="16" autocomplete="off" spellcheck="false"></label>
+    <div class="field">OPERATOR
+      <div class="seg" id="chartype"><button data-v="male">MALE</button><button data-v="female">FEMALE</button><button data-v="other">OTHER</button></div>
+    </div>
+    <div class="field">COSTUME
+      <div class="seg" id="costume"><button data-v="0">FOREST</button><button data-v="1">DESERT</button><button data-v="2">URBAN</button><button data-v="3">ASHEN</button></div>
+    </div>
+    <div class="field">PARACHUTE
+      <div class="seg" id="chute"><button data-v="0">EMBER</button><button data-v="1">CRIMSON</button><button data-v="2">VIPER</button><button data-v="3">ARCTIC</button></div>
+    </div>
     <div class="field">MODE
       <div class="seg" id="mode"><button data-v="solo">SOLO</button><button data-v="duos">DUOS</button><button data-v="quads">QUADS</button></div>
     </div>
@@ -52,6 +62,11 @@
     <div id="menuerr"></div>
   </div>
   <div class="menu-right">
+    <div class="card operator-card">
+      <h3>YOUR OPERATOR</h3>
+      <canvas id="oppreview" width="220" height="270"></canvas>
+      <div id="oplabel">Male · Forest Camo · Ember chute</div>
+    </div>
     <div class="card">
       <h3>THE FIGHT</h3>
       <ul>
