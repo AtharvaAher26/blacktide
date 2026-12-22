@@ -8,19 +8,29 @@ import { buildParkedCars } from './vehicles.js';
 
 export const SUN_DIR = new THREE.Vector3(0.46, 0.55, 0.3).normalize();
 const HORIZON = new THREE.Color(0xa9c4d8);
+const NIGHT_HORIZON = new THREE.Color(0x16263f);
 
-function skyMaterial() {
+// Night mode: set window.__blacktideNight = true before boot (or any time —
+// createEnvironment's update() watches it and cross-fades), or load ?night=1.
+const URL_NIGHT = typeof location !== 'undefined' && ['1', 'true'].includes(new URLSearchParams(location.search).get('night'));
+export function nightMode() {
+  return typeof window !== 'undefined' && window.__blacktideNight !== undefined ? !!window.__blacktideNight : URL_NIGHT;
+}
+
+function skyMaterial(night = 0) {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
     uniforms: {
-      sunDir: { value: SUN_DIR }, time: { value: 0 }, horizon: { value: HORIZON.clone() },
-      zenith: { value: new THREE.Color(0x2f66a8) }, gas: { value: 0 },
+      sunDir: { value: SUN_DIR }, time: { value: 0 },
+      horizon: { value: HORIZON.clone().lerp(NIGHT_HORIZON, night) },
+      zenith: { value: new THREE.Color(0x2f66a8).lerp(new THREE.Color(0x060d1e), night) },
+      gas: { value: 0 }, night: { value: night },
     },
     vertexShader: `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
     fragmentShader: `
-      uniform vec3 sunDir, horizon, zenith; uniform float time, gas; varying vec3 vDir;
+      uniform vec3 sunDir, horizon, zenith; uniform float time, gas, night; varying vec3 vDir;
       float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
       float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
         return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
@@ -29,14 +39,23 @@ function skyMaterial() {
         vec3 d = normalize(vDir);
         vec3 col = mix(horizon, zenith, pow(max(d.y, 0.0), 0.5));
         float s = max(dot(d, sunDir), 0.0);
-        col += vec3(1.0,0.82,0.55) * (pow(s, 1500.0)*9.0 + pow(s, 60.0)*0.35 + pow(s, 6.0)*0.12);
+        // sun by day; the same direction becomes a pale moon at night
+        col += vec3(1.0,0.82,0.55) * (pow(s, 1500.0)*9.0 + pow(s, 60.0)*0.35 + pow(s, 6.0)*0.12) * (1.0 - night);
+        col += vec3(0.82,0.88,1.0) * (pow(s, 4000.0)*2.6 + pow(s, 220.0)*0.22 + pow(s, 8.0)*0.05) * night;
+        if (night > 0.01 && d.y > 0.02) {
+          // cheap star field: hashed cells on the view direction, twinkling
+          vec3 cell = floor(d * 160.0);
+          float star = step(0.997, h(cell.xy + cell.z * 17.0));
+          col += vec3(0.9,0.93,1.0) * star * night * smoothstep(0.02, 0.35, d.y) * (0.55 + 0.45*sin(time*2.0 + cell.x));
+        }
         if (d.y > 0.0) {
           vec2 uv = d.xz / (d.y + 0.12) * 1.3 + vec2(time*0.004, time*0.001);
           float c = fb(uv);
           float cover = smoothstep(0.47, 0.82, c);
           vec3 cc = mix(vec3(0.62,0.66,0.74), vec3(1.05,0.98,0.9), smoothstep(0.55, 0.9, fb(uv*1.7+3.1)) + s*0.4);
-          col = mix(col, cc, cover * smoothstep(0.0, 0.2, d.y) * 0.85);
-        } else col = mix(horizon, vec3(0.2,0.27,0.3), min(-d.y*5.0, 1.0));
+          cc = mix(cc, vec3(0.05,0.07,0.11), night * 0.92);
+          col = mix(col, cc, cover * smoothstep(0.0, 0.2, d.y) * mix(0.85, 0.55, night));
+        } else col = mix(horizon, mix(vec3(0.2,0.27,0.3), vec3(0.02,0.04,0.07), night), min(-d.y*5.0, 1.0));
         col = mix(col, vec3(0.22,0.36,0.14), gas*0.55);
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
@@ -46,21 +65,27 @@ function skyMaterial() {
 }
 
 export function createEnvironment(scene, renderer) {
-  const skyMat = skyMaterial();
+  let nightTarget = nightMode() ? 1 : 0;
+  let nightF = nightTarget; // 0 = day, 1 = night; cross-fades on toggle
+  const skyMat = skyMaterial(nightF);
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1500, 32, 20), skyMat);
   sky.frustumCulled = false;
   sky.renderOrder = -1;
   scene.add(sky);
 
+  // image-based light from the sky itself; regenerated when night toggles
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(100, 32, 20), skyMaterial()));
-  scene.environment = pmrem.fromScene(envScene, 0.02, 0.1, 500).texture;
-  scene.environmentIntensity = 0.45;
-  pmrem.dispose();
+  const bakeEnv = (night) => {
+    const envScene = new THREE.Scene();
+    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(100, 32, 20), skyMaterial(night)));
+    const tex = pmrem.fromScene(envScene, 0.02, 0.1, 500).texture;
+    scene.environment?.dispose();
+    scene.environment = tex;
+  };
+  bakeEnv(nightF);
 
-  scene.fog = new THREE.FogExp2(HORIZON.clone(), 0.0015);
-  const sun = new THREE.DirectionalLight(0xffe9c8, 2.7);
+  scene.fog = new THREE.FogExp2(HORIZON.clone(), 0.00135);
+  const sun = new THREE.DirectionalLight(0xffe3b8, 3.0);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   const cam = sun.shadow.camera;
@@ -68,27 +93,71 @@ export function createEnvironment(scene, renderer) {
   cam.right = cam.top = 55;
   cam.near = 10;
   cam.far = 320;
-  sun.shadow.bias = -0.0005;
-  sun.shadow.normalBias = 0.05;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.035;
+  sun.shadow.radius = 2.5; // soft edge (PCFSoft, set below)
+  if (renderer.shadowMap.type !== THREE.PCFSoftShadowMap) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   scene.add(sun, sun.target);
-  const hemi = new THREE.HemisphereLight(0xbcd6ff, 0x7a6650, 0.85);
+  const hemi = new THREE.HemisphereLight(0xbcd6ff, 0x77644c, 0.8);
   scene.add(hemi);
+  // warm ground bounce from the opposite side so shadowed faces keep shape
+  const bounce = new THREE.DirectionalLight(0xffd9a8, 0.32);
+  bounce.position.set(-SUN_DIR.x * 100, 38, -SUN_DIR.z * 100);
+  scene.add(bounce);
 
   const normal = waterNormal();
   normal.repeat.set(90, 90);
-  const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(3000, 3000),
-    new THREE.MeshStandardMaterial({ color: 0x1d4f5c, roughness: 0.16, metalness: 0.35, normalMap: normal, normalScale: new THREE.Vector2(0.6, 0.6) }),
-  );
+  const waterMat = new THREE.MeshStandardMaterial({
+    color: 0x17495a, roughness: 0.1, metalness: 0.08, envMapIntensity: 1.35,
+    normalMap: normal, normalScale: new THREE.Vector2(0.55, 0.55),
+  });
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), waterMat);
   water.rotation.x = -Math.PI / 2;
   water.position.y = 0;
   water.receiveShadow = false;
   scene.add(water);
 
+  // day <-> night palettes, lerped by nightF every frame
+  const P = {
+    horizon: [HORIZON, NIGHT_HORIZON], zenith: [new THREE.Color(0x2f66a8), new THREE.Color(0x060d1e)],
+    sunCol: [new THREE.Color(0xffe3b8), new THREE.Color(0x93b8ff)],
+    hemiSky: [new THREE.Color(0xbcd6ff), new THREE.Color(0x2c4470)],
+    hemiGround: [new THREE.Color(0x77644c), new THREE.Color(0x10151f)],
+    water: [new THREE.Color(0x17495a), new THREE.Color(0x06121f)],
+  };
+  const applyNight = () => {
+    const n = nightF;
+    skyMat.uniforms.night.value = n;
+    skyMat.uniforms.horizon.value.lerpColors(P.horizon[0], P.horizon[1], n);
+    skyMat.uniforms.zenith.value.lerpColors(P.zenith[0], P.zenith[1], n);
+    sun.color.lerpColors(P.sunCol[0], P.sunCol[1], n);
+    sun.intensity = 3.0 + (0.62 - 3.0) * n; // moonlight still casts shadows
+    hemi.color.lerpColors(P.hemiSky[0], P.hemiSky[1], n);
+    hemi.groundColor.lerpColors(P.hemiGround[0], P.hemiGround[1], n);
+    hemi.intensity = 0.8 + (0.34 - 0.8) * n;
+    bounce.intensity = 0.32 * (1 - n) + 0.05 * n;
+    scene.environmentIntensity = 0.5 + (0.16 - 0.5) * n;
+    waterMat.color.lerpColors(P.water[0], P.water[1], n);
+    renderer.toneMappingExposure = 1.08 - 0.14 * n;
+  };
+  applyNight();
+
   let gas = 0;
   const gasFog = new THREE.Color(0x5f7c3a);
-  return {
+  const fogBase = new THREE.Color();
+  const env = {
     sun,
+    hemi,
+    get night() { return nightTarget > 0.5; },
+    // env.setNight(true/false): cross-fade + re-bake IBL. Also mirrors the
+    // window flag so other code can read window.__blacktideNight.
+    setNight(on) {
+      const target = on ? 1 : 0;
+      if (typeof window !== 'undefined') window.__blacktideNight = !!on;
+      if (target === nightTarget) return;
+      nightTarget = target;
+      bakeEnv(target);
+    },
     setShadows(size) {
       sun.castShadow = size > 0;
       if (size > 0 && sun.shadow.mapSize.x !== size) {
@@ -98,12 +167,20 @@ export function createEnvironment(scene, renderer) {
       }
     },
     update(dt, t, camera, focus, inGas) {
+      // honour a window.__blacktideNight flip made outside setNight()
+      const want = nightMode() ? 1 : 0;
+      if (want !== nightTarget) env.setNight(!!want);
+      if (nightF !== nightTarget) {
+        nightF += Math.sign(nightTarget - nightF) * Math.min(Math.abs(nightTarget - nightF), dt * 0.45);
+        applyNight();
+      }
       gas += ((inGas ? 1 : 0) - gas) * Math.min(1, dt * 2.5);
       skyMat.uniforms.time.value = t;
       skyMat.uniforms.gas.value = gas;
       sky.position.copy(camera.position);
-      scene.fog.color.copy(HORIZON).lerp(gasFog, gas);
-      scene.fog.density = 0.0015 + gas * 0.016;
+      fogBase.lerpColors(P.horizon[0], P.horizon[1], nightF);
+      scene.fog.color.copy(fogBase).lerp(gasFog, gas);
+      scene.fog.density = 0.00135 + nightF * 0.00055 + gas * 0.016;
       // snap the shadow frustum to texels so edges do not shimmer
       const texel = 110 / sun.shadow.mapSize.x * 4;
       const fx = Math.round(focus.x / texel) * texel, fz = Math.round(focus.z / texel) * texel;
@@ -112,6 +189,7 @@ export function createEnvironment(scene, renderer) {
       normal.offset.set((t * 0.012) % 1, (t * 0.009) % 1);
     },
   };
+  return env;
 }
 
 // ---------- ground ----------
@@ -413,13 +491,16 @@ function buildVegetation(map) {
     d.scale.setScalar(t.s);
   };
   const trunk = () => paintGeo(new THREE.CylinderGeometry(0.16, 0.3, 4.2, 7).translate(0, 2.1, 0), 0x5a4330, 0.3, rnd);
+  // fuller canopies (same instanced draw calls / tree positions as the map's
+  // colliders — extra foliage only, no fake walk-through trees)
   const pine = mergeGeometries([
     trunk(),
-    ...[[2.1, 2.6, 2.9, 0x2e4a2c], [1.75, 2.4, 4.3, 0x335432], [1.3, 2.1, 5.6, 0x3a5e37], [0.8, 1.7, 6.8, 0x42693d]].map(([r, h, y, c]) => paintGeo(new THREE.ConeGeometry(r, h, 8).translate(0, y, 0), c, 0.3, rnd)),
+    ...[[2.25, 2.7, 2.7, 0x2a452a], [1.9, 2.5, 4.05, 0x2e4a2c], [1.5, 2.3, 5.3, 0x335432], [1.05, 2.0, 6.45, 0x3a5e37], [0.6, 1.5, 7.4, 0x42693d]].map(([r, h, y, c]) => paintGeo(new THREE.ConeGeometry(r, h, 9).translate(0, y, 0), c, 0.3, rnd)),
   ]);
   const broad = mergeGeometries([
     trunk(),
-    ...[[1.9, 0, 4.9, 0, 0x4a6b31], [1.35, 1.2, 4.2, 0.4, 0x557a38], [1.4, -1.0, 4.5, -0.6, 0x43622c], [1.2, 0.2, 6.1, 0.3, 0x5d823c]].map(([r, x, y, z, c]) => paintGeo(lumpy(r, 1, 0.55, rnd).translate(x, y, z), c, 0.35, rnd)),
+    ...[[1.95, 0, 4.9, 0, 0x4a6b31], [1.4, 1.25, 4.15, 0.4, 0x557a38], [1.45, -1.05, 4.45, -0.6, 0x43622c], [1.25, 0.2, 6.15, 0.3, 0x5d823c],
+      [1.05, -0.7, 5.6, 0.85, 0x4f7234], [1.0, 0.95, 5.5, -0.8, 0x46652e], [0.9, 0.1, 3.7, -1.05, 0x517539]].map(([r, x, y, z, c]) => paintGeo(lumpy(r, 1, 0.55, rnd).translate(x, y, z), c, 0.35, rnd)),
   ]);
   instanced(pine, map.trees.filter((t) => t.t === 0), place);
   instanced(broad, map.trees.filter((t) => t.t === 1), place);
@@ -429,7 +510,7 @@ function buildVegetation(map) {
     d.rotation.set(0, t.a, 0);
     d.scale.setScalar(t.s);
   });
-  const bush = mergeGeometries([[0.6, 0, 0.35, 0], [0.45, 0.5, 0.25, 0.2], [0.42, -0.4, 0.25, -0.3]].map(([r, x, y, z]) => paintGeo(lumpy(r * 1.08, 0, 0.7, rnd).translate(x, y, z), 0x4c6a30, 0.45, rnd)));
+  const bush = mergeGeometries([[0.68, 0, 0.38, 0], [0.5, 0.55, 0.27, 0.22], [0.48, -0.45, 0.27, -0.32], [0.42, 0.05, 0.62, -0.15], [0.38, -0.15, 0.3, 0.5]].map(([r, x, y, z]) => paintGeo(lumpy(r * 1.08, 0, 0.7, rnd).translate(x, y, z), 0x4c6a30, 0.45, rnd)));
   instanced(bush, map.bushes, place, false);
   return group;
 }
@@ -449,9 +530,11 @@ function createGrass(map) {
     shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n      normal = normalize(vNormal);');
     shader.vertexShader = 'uniform float time;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       vec3 ip = instanceMatrix[3].xyz;
-      transformed.x += sin(time*1.7 + ip.x*0.5 + ip.z*0.3) * 0.09 * position.y * 2.0;`);
+      float sway = sin(time*1.7 + ip.x*0.5 + ip.z*0.3) + 0.5*sin(time*3.1 + ip.z*0.9);
+      transformed.x += sway * 0.055 * position.y * 2.0;
+      transformed.z += cos(time*1.3 + ip.x*0.4) * 0.035 * position.y * 2.0;`);
   };
-  const MAX = 5200;
+  const MAX = 9200; // one instanced draw; ~7-8k tufts at high radius, ~3k at medium
   const mesh = new THREE.InstancedMesh(geo, mat, MAX);
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
@@ -487,7 +570,7 @@ function createGrass(map) {
       uniforms.time.value = t;
       if (!radius || Math.hypot(cam.x - lx, cam.z - lz) < 6) return;
       lx = cam.x; lz = cam.z;
-      const STEP = 1.15;
+      const STEP = 0.92;
       let n = 0;
       const cx = Math.round(cam.x / STEP), cz = Math.round(cam.z / STEP), R = Math.ceil(radius / STEP);
       for (let dz = -R; dz <= R && n < MAX; dz++) {
@@ -500,17 +583,18 @@ function createGrass(map) {
           const y = map.height(x, z);
           if (y < 1.6) continue;
           const patch = fbm(x / 14, z / 14, 41, 2);
-          if (patch < 0.34) continue;
+          if (patch < 0.3) continue;
           const p = map.pois.find((q) => Math.hypot(x - q.x, z - q.z) < q.r * 0.8);
           if (p && h1 < sparse[p.id]) continue;
           dummy.position.set(x, y - 0.04, z);
           dummy.rotation.set(0, h2 * 6.28, 0);
-          const s = 0.4 + patch * 0.45 + h1 * 0.18;
+          const s = 0.46 + patch * 0.5 + h1 * 0.2;
           dummy.scale.set(s, s * (0.8 + h2 * 0.5), s);
           dummy.updateMatrix();
           mesh.setMatrixAt(n, dummy.matrix);
           const k = 0.75 + h2 * 0.5;
-          mesh.setColorAt(n, color.setRGB(0.14 * k + patch * 0.05, 0.21 * k + patch * 0.025, 0.055 * k));
+          const dry = Math.max(0, patch - 0.62) * 0.35;
+          mesh.setColorAt(n, color.setRGB(0.14 * k + patch * 0.05 + dry, 0.21 * k + patch * 0.025 + dry * 0.55, 0.055 * k));
           n++;
         }
       }

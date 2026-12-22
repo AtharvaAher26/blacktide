@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>BLACKTIDE — Battle Royale</title>
 <link rel="stylesheet" href="style.css">
 <script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
@@ -26,6 +26,9 @@
     <label>CALLSIGN<input id="name" maxlength="16" autocomplete="off" spellcheck="false"></label>
     <div class="field">MODE
       <div class="seg" id="mode"><button data-v="solo">SOLO</button><button data-v="duos">DUOS</button><button data-v="quads">QUADS</button></div>
+    </div>
+    <div class="field">GAME MODE
+      <div class="seg" id="variant"><button data-v="br">BATTLE ROYALE 64</button><button data-v="night">NIGHT</button><button data-v="fast">FAST 24</button><button data-v="tdm">DOWNTOWN TDM</button></div>
     </div>
     <div class="field">BOT DIFFICULTY
       <div class="seg" id="diff"><button data-v="recruit">RECRUIT</button><button data-v="regular">REGULAR</button><button data-v="veteran">VETERAN</button></div>
@@ -133,6 +136,24 @@
   <input id="chatinput" class="hidden" maxlength="90" autocomplete="off" placeholder="Message the lobby… (Enter to send)">
   <div id="lockhint" class="hidden"></div>
   <div id="fps"></div>
+  <!-- Mobile touch controls: shown only on coarse pointers (style.css),
+       wired in input.js to the same down()/hit() codes as keyboard/mouse. -->
+  <div id="touchui" aria-hidden="true">
+    <div id="touchlook"></div>
+    <div id="joy"><div id="joyknob"></div></div>
+    <button type="button" class="tbtn t-fire" data-code="Mouse0" aria-label="Fire">FIRE</button>
+    <button type="button" class="tbtn t-ads" data-code="Mouse2" data-mode="toggle" aria-label="Aim down sights">ADS</button>
+    <button type="button" class="tbtn t-jump" data-code="Space" aria-label="Jump">JUMP</button>
+    <button type="button" class="tbtn t-crouch" data-code="KeyC" aria-label="Crouch">CRCH</button>
+    <button type="button" class="tbtn t-reload" data-code="KeyR" aria-label="Reload">RLD</button>
+    <button type="button" class="tbtn t-use" data-code="KeyF" aria-label="Loot or use">USE</button>
+    <button type="button" class="tbtn t-swap" data-action="swap" aria-label="Swap weapon">SWAP</button>
+    <button type="button" class="tbtn t-plate" data-code="KeyQ" aria-label="Armor plate">PLATE</button>
+    <button type="button" class="tbtn t-nade" data-code="KeyG" aria-label="Grenade">FRAG</button>
+    <button type="button" class="tbtn t-ping" data-code="KeyZ" aria-label="Ping">PING</button>
+    <button type="button" class="tbtn t-map" data-code="KeyM" aria-label="Map">MAP</button>
+    <button type="button" class="tbtn t-pause" data-code="Escape" aria-label="Pause">| |</button>
+  </div>
 </div>
 
 <div id="bigmap" class="overlay hidden"><canvas></canvas><div class="hint">M / TAB to close · click to ping</div></div>
@@ -145,6 +166,8 @@
     <h2>PAUSED</h2>
     <label>MOUSE SENSITIVITY <input type="range" id="sens" min="0.2" max="3" step="0.05" value="1"></label>
     <label>VOLUME <input type="range" id="vol" min="0" max="1" step="0.05" value="0.7"></label>
+    <label>FIELD OF VIEW <input type="range" id="fov" min="60" max="100" step="1" value="72"></label>
+    <label class="check"><input type="checkbox" id="colorblind"> Colorblind markers</label>
     <label class="check"><input type="checkbox" id="voice" checked> Announcer voice</label>
     <div class="row"><button id="resume" class="cta">RESUME</button><button id="quit2">LEAVE MATCH</button></div>
     <div class="hint">The match keeps running while you are paused.</div>

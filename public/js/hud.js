@@ -527,7 +527,7 @@ export class HUD {
   }
 
   lobby(msg) {
-    $('lobbyinfo').textContent = `ROOM “${msg.room.toUpperCase()}” · ${msg.mode.toUpperCase()} · ${msg.diff.toUpperCase()} BOTS · ${msg.size} OPERATORS`;
+    $('lobbyinfo').textContent = `ROOM “${msg.room.toUpperCase()}” · ${(msg.variant ?? 'br').toUpperCase()} · ${msg.mode.toUpperCase()} · ${msg.diff.toUpperCase()} BOTS · ${msg.size} OPERATORS`;
     $('lobbycount').textContent = msg.countdown === null ? 'WAITING' : `DEPLOYING IN ${msg.countdown}`;
     $('lobbyplayers').innerHTML = msg.players.map((n) => `<span>${esc(n)}</span>`).join('') + `<span style="opacity:.5">+ ${Math.max(0, msg.size - msg.players.length)} bots</span>`;
   }
@@ -539,6 +539,6 @@ export class HUD {
     h.textContent = msg.win ? 'VICTORY' : `#${msg.placement}`;
     h.className = msg.win ? 'win' : '';
     root.querySelector('h3').textContent = msg.win ? 'Kestrel Island is yours' : `Winner: ${msg.winners.join(', ') || 'the gas'}`;
-    root.querySelector('.statgrid').innerHTML = `<div><b>${msg.kills}</b>KILLS</div><div><b>${msg.damage}</b>DAMAGE</div><div><b>${fmtTime(msg.time)}</b>MATCH TIME</div>`;
+    root.querySelector('.statgrid').innerHTML = `<div><b>${msg.kills}</b>KILLS</div><div><b>${msg.damage}</b>DAMAGE</div><div><b>${fmtTime(msg.time)}</b>MATCH TIME</div>` + (msg.mvp ? `<div><b>${esc(msg.mvp)}</b>MVP</div>` : '') + (msg.career ? `<div><b>Lv ${msg.career.level ?? 1}</b>+${msg.xpGain ?? 0} XP · Daily kills ${msg.career.dailyKills ?? 0}/10</div>` : '') + (msg.board?.length ? `<div style="grid-column:1/-1;text-align:left">${msg.board.map((r,i)=>`${i+1}. ${esc(r[0])} — ${r[1]} kills · ${r[2]} dmg`).join('<br>')}</div>` : '');
   }
 }

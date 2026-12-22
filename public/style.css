@@ -187,3 +187,55 @@ kbd { font: inherit; font-size: 10.5px; border: 1px solid rgba(255,255,255,0.28)
 #pause input[type=range] { width: 260px; padding: 0; }
 #pause label.check { justify-content: flex-start; }
 @keyframes fadein { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+
+/* ---------- mobile touch controls (desktop: never displayed) ---------- */
+#touchui { display: none; }
+@media (pointer: coarse) {
+  #touchui { display: block; }
+  #lockhint { display: none !important; }
+  /* keep HUD clear of thumbs */
+  #minimapwrap { width: 112px; }
+  #compass { width: 34vw; }
+  #squad { bottom: 176px; width: 168px; transform: scale(0.9); transform-origin: bottom left; }
+  #vitals { bottom: 158px; width: min(300px, 44vw); }
+  #weapon { bottom: 196px; right: 12px; min-width: 150px; }
+  #ammo b { font-size: 38px; }
+  #chatlog { display: none; }
+  #notes { bottom: 210px; }
+}
+body.bt-touch #touchui { display: block; }
+body.bt-touch #lockhint { display: none !important; }
+#touchui { position: absolute; inset: 0; pointer-events: none; touch-action: none; }
+#touchlook { position: absolute; inset: 0; pointer-events: auto; touch-action: none; }
+#joy { position: absolute; left: calc(22px + env(safe-area-inset-left)); bottom: calc(26px + env(safe-area-inset-bottom));
+  width: 132px; height: 132px; border-radius: 50%; pointer-events: auto; touch-action: none;
+  background: radial-gradient(circle, rgba(255,255,255,0.05) 0 38%, rgba(255,255,255,0.1) 39% 100%);
+  border: 1.5px solid rgba(255,255,255,0.35); }
+#joyknob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px;
+  border-radius: 50%; background: rgba(255,255,255,0.28); border: 1.5px solid rgba(255,255,255,0.55); }
+.tbtn { position: absolute; pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent;
+  border-radius: 50%; padding: 0; text-align: center; letter-spacing: 1px; font-weight: 700;
+  background: rgba(10,14,18,0.42); border: 1.5px solid rgba(255,255,255,0.4); color: #eef2f4; text-shadow: 0 1px 2px #000; }
+.tbtn.on { background: rgba(244,193,61,0.55); border-color: var(--acc); color: #101010; }
+.t-fire { right: calc(24px + env(safe-area-inset-right)); bottom: calc(30px + env(safe-area-inset-bottom));
+  width: 92px; height: 92px; font-size: 16px; border-color: rgba(255,90,70,0.75); background: rgba(120,26,16,0.45); }
+.t-ads { right: 132px; bottom: 44px; width: 66px; height: 66px; font-size: 13px; }
+.t-jump { right: 40px; bottom: 140px; width: 66px; height: 66px; font-size: 12px; }
+.t-crouch { right: 122px; bottom: 128px; width: 58px; height: 58px; font-size: 11px; }
+.t-reload { right: 196px; bottom: 52px; width: 56px; height: 56px; font-size: 11px; }
+.t-use { right: 196px; bottom: 124px; width: 60px; height: 60px; font-size: 12px; border-color: var(--teal); }
+.t-swap { right: 44px; bottom: 222px; width: 52px; height: 52px; font-size: 10px; }
+.t-plate { right: 112px; bottom: 204px; width: 52px; height: 52px; font-size: 9px; }
+.t-nade { right: 180px; bottom: 198px; width: 52px; height: 52px; font-size: 10px; }
+.t-ping { right: 14px; top: 118px; width: 48px; height: 48px; font-size: 10px; }
+.t-map { right: 14px; top: 176px; width: 48px; height: 48px; font-size: 10px; }
+.t-pause { right: 14px; top: 234px; width: 48px; height: 48px; font-size: 12px; }
+@media (max-height: 480px) {
+  #joy { width: 112px; height: 112px; }
+  .t-fire { width: 80px; height: 80px; }
+  .t-swap, .t-plate, .t-nade { bottom: 196px; }
+  #weapon { bottom: 168px; }
+  #vitals { bottom: 132px; }
+}
+
+body.colorblind #hitmarker i{background:#00e5ff} body.colorblind .dmgnum{color:#00e5ff!important}

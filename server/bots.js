@@ -2,7 +2,7 @@
 import { ST, FL, PLAYER, WEAPONS } from '../shared/config.js';
 import { distToCar } from '../shared/vehicle.js';
 import { MAP, WORLD, NAV, eyeHeight } from './match.js';
-import { value, clearLine, seekCover, errand, doErrand, useStreak, readUav } from './tactics.js';
+import { value, clearLine, seekCover, errand, doErrand, useStreak, readUav, claim, claimedByMate, releaseClaim, buildingKey } from './tactics.js';
 
 const PREF = { pistol: 14, shotgun: 7, smg: 13, ar: 30, lmg: 34, sniper: 75 };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -41,6 +41,7 @@ export function initBot(match, a) {
     burst: 0, pause: 0, strafe: rnd() < 0.5 ? -1 : 1, strafeT: 0, crouchT: 0,
     stuckT: 0, lx: a.x, lz: a.z, moving: false, nadeT: 8 + rnd() * 20, drop: [0, 0], jumpAt: 0.4, lead: null, gearT: 0,
     cover: null, coverT: 0, shopT: 0, streakT: 0, uavT: 0,
+    perchT: 0, hold: null, callT: 0, anchor: null, anchorT: 0,
   };
 }
 
@@ -127,6 +128,9 @@ function perceive(match, a) {
   // bots loot first: early on they only pick close fights with each other
   const botRange = match.time < 70 ? 16 : match.time < 140 ? 32 : match.time < 220 ? 55 : range;
   const list = [];
+  // focus fire: whoever a squadmate is already shooting counts as closer
+  const mateTargets = [];
+  for (const m of a.squad.members) if (m !== a && m.ai?.target) mateTargets.push(m.ai.target);
   for (const t of match.actors) {
     if (!match.hittable(a, t) || t.state === ST.FREEFALL || t.state === ST.CHUTE) continue;
     const d = Math.hypot(t.x - a.x, t.z - a.z);
@@ -135,7 +139,7 @@ function perceive(match, a) {
     const alert = t === a.lastHurtBy && match.time - a.lastDamage < 3;
     if (ang > 1.25 && d > 9 && !alert && t !== ai.target) continue;
     // standing enemies first, finishing downed ones second
-    list.push([d * (t.state === ST.DOWNED ? 2.2 : 1) * (t === ai.target ? 0.7 : 1) * (alert ? 0.5 : 1), t]);
+    list.push([d * (t.state === ST.DOWNED ? 2.2 : 1) * (t === ai.target ? 0.7 : 1) * (alert ? 0.5 : 1) * (mateTargets.includes(t) ? 0.72 : 1), t]);
   }
   list.sort((p, q) => p[0] - q[0]);
   let found = null;
@@ -149,6 +153,16 @@ function perceive(match, a) {
       ai.onTarget = 0;
     }
     ai.seen = { x: found.x, y: found.y, z: found.z, t: match.time, id: found.id };
+    // call it out: idle mates nearby get the position (throttled, squad-sized loop)
+    if (match.time > ai.callT) {
+      ai.callT = match.time + 4;
+      for (const m of a.squad.members) {
+        if (m === a || !m.bot || m.state !== ST.GROUND || m.ai.target) continue;
+        if (Math.hypot(m.x - a.x, m.z - a.z) < 70 && (!m.ai.seen || match.time - m.ai.seen.t > 3)) {
+          m.ai.seen = { x: found.x, y: found.y, z: found.z, t: match.time, id: found.id };
+        }
+      }
+    }
   }
   ai.target = found;
 }
@@ -162,6 +176,14 @@ function setGoal(ai, x, z, kind, ref, via) {
   ai.goal = { x, z, ref, via: via ?? [] };
   ai.goalKind = kind;
   ai.path = null;
+}
+
+// take an errand and claim it so mates pick different work
+function setTask(match, a, task) {
+  if (task.kind === 'buy') claim(match, a, 'buy', 25);
+  else if (task.kind === 'contract') claim(match, a, `contract:${task.ref}`, 35);
+  else if (task.kind === 'loot' && task.ref?.crate !== undefined) claim(match, a, `crate:${task.ref.crate}`, 35);
+  setGoal(a.ai, task.x, task.z, task.kind, task.ref);
 }
 
 function decide(match, a) {
@@ -199,7 +221,7 @@ function decide(match, a) {
   // geared) looting wins; errands take over once geared / after ~100 s.
   const task = errand(match, a, leader);
   const geared = Math.min(value(a.weapons[0]), value(a.weapons[1])) >= 3 && a.plates >= 2;
-  if (task && (match.time > 100 || geared)) { setGoal(ai, task.x, task.z, task.kind, task.ref); return; }
+  if (task && (match.time > 100 || geared)) { setTask(match, a, task); return; }
 
   if (leader && Math.hypot(leader.x - a.x, leader.z - a.z) > 16) {
     setGoal(ai, leader.x + (a.id % 3) * 2 - 2, leader.z + (a.id % 2) * 3 - 1.5, 'follow');
@@ -215,24 +237,37 @@ function decide(match, a) {
   if ((worst < 3 || a.plates < 2) && match.time > ai.gearT) {
     if (ai.goalKind === 'loot' && ai.goal) return;
     let best = null, bd = 60;
-    const consider = (x, y, z, ref) => {
+    const consider = (x, y, z, ref, key) => {
+      const raw = Math.hypot(x - a.x, z - a.z);
+      if (raw > 115 || claimedByMate(match, a, key)) return; // a mate is already on this one
       const b = interiorAt(x, z);
       const upper = y - MAP.height(x, z) > 0.6;
       if (upper && !(b && b.stairs.length)) return; // unreachable loot (roofs without stairs)
-      const d = Math.hypot(x - a.x, z - a.z) * (b ? 0.55 : 1); // prefer going indoors
-      if (d < bd) { bd = d; best = { x, z, ref, via: upper ? viaUp(b, y) : [] }; }
+      let d = raw * (b ? 0.55 : 1); // prefer going indoors
+      // spread the squad: a building a mate is clearing, or a spot right next
+      // to a mate's goal, counts as farther (soft penalty, not a ban)
+      if (b && claimedByMate(match, a, buildingKey(b))) d *= 1.55;
+      for (const m of a.squad.members) {
+        if (m !== a && m.ai?.goal && Math.hypot(m.ai.goal.x - x, m.ai.goal.z - z) < 7) { d += 7; break; }
+      }
+      if (d < bd) { bd = d; best = { x, z, ref, key, b, via: upper ? viaUp(b, y) : [] }; }
     };
     for (const l of match.lootNear(a.x, a.z, 60)) {
       const useful = (l.type === 'w' && value(l) > worst + 0.4) || (l.type === 'plates' && a.plates < 2);
-      if (useful) consider(l.x, l.y, l.z, { loot: l.id });
+      if (useful) consider(l.x, l.y, l.z, { loot: l.id }, `loot:${l.id}`);
     }
     for (const cr of match.crates) {
-      if (!cr.open) consider(cr.x, cr.y, cr.z, { crate: cr.id });
+      if (!cr.open) consider(cr.x, cr.y, cr.z, { crate: cr.id }, `crate:${cr.id}`);
     }
-    if (best) { setGoal(ai, best.x, best.z, 'loot', best.ref, best.via); return; }
+    if (best) {
+      claim(match, a, best.key, 35);
+      if (best.b) claim(match, a, buildingKey(best.b), 40);
+      setGoal(ai, best.x, best.z, 'loot', best.ref, best.via);
+      return;
+    }
   }
 
-  if (task) { setGoal(ai, task.x, task.z, task.kind, task.ref); return; }
+  if (task) { setTask(match, a, task); return; }
 
   if (!leader && match.time > 150 && match.aliveSquads().length <= 6 && ai.goalKind !== 'hunt') {
     // endgame: close in on the nearest survivors instead of hiding
@@ -247,14 +282,25 @@ function decide(match, a) {
 
   if (!ai.goal || ai.goalKind === 'follow') {
     if (leader) { ai.goal = null; return; }
-    // clear a nearby building instead of always wandering outdoors
+    // clear a nearby building instead of always wandering outdoors; each mate
+    // claims a different one, so the squad sweeps a cluster together
     if (match.rand() < 0.45) {
       const near = MAP.interiors.filter((b) => Math.hypot(b.x - a.x, b.z - a.z) < 85 && b !== here)
-        .sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z))[0];
+        .sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z))
+        .slice(0, 6)
+        .find((b) => !claimedByMate(match, a, buildingKey(b)));
       if (near) {
-        const up = near.stairs.length && match.rand() < 0.35;
+        claim(match, a, buildingKey(near), 45);
+        // long guns take the roof/top floor as overwatch, others sweep corners
+        const wid = a.weapons[a.cur]?.id;
+        const upP = wid === 'sniper' ? 0.7 : wid === 'ar' || wid === 'lmg' ? 0.45 : 0.25;
+        const up = near.stairs.length && match.rand() < upP;
         const topY = near.base + 0.08 + near.floors * 3.2;
-        setGoal(ai, near.x, near.z, 'wander', null, up ? viaUp(near, topY) : []);
+        const idx = a.squad.members.indexOf(a);
+        const off = [[0, 0], [-0.27, -0.27], [0.27, -0.27], [0, 0.3]][idx % 4];
+        const gx = up ? near.x : clamp(near.x + off[0] * (near.x1 - near.x0), near.x0 + 1.4, near.x1 - 1.4);
+        const gz = up ? near.z : clamp(near.z + off[1] * (near.z1 - near.z0), near.z0 + 1.4, near.z1 - 1.4);
+        setGoal(ai, gx, gz, 'wander', null, up ? viaUp(near, topY) : []);
         return;
       }
     }
@@ -271,8 +317,12 @@ function arrive(match, a) {
   const ai = a.ai, ref = ai.goal.ref;
   // wait under a loadout drop until it lands
   if (ai.goalKind === 'loadout' && match.time < (match.drops.find((d) => d.id === ref)?.landAt ?? 0)) return;
+  if (ai.goalKind === 'perch') ai.hold = { x: a.x, z: a.z, until: match.time + 14 }; // hold where we actually got to
+  if (ai.goalKind === 'buy') releaseClaim(a, 'buy');
   if (ai.goalKind === 'buy' || ai.goalKind === 'contract' || ai.goalKind === 'loadout') doErrand(match, a);
   if (ai.goalKind === 'loot' && ref) {
+    if (ref.crate !== undefined) releaseClaim(a, `crate:${ref.crate}`);
+    if (ref.loot !== undefined) releaseClaim(a, `loot:${ref.loot}`);
     if (ref.crate !== undefined) {
       const cr = match.crates[ref.crate];
       if (!cr.open && match.near(a, cr.x, cr.y, cr.z, 2.6)) match.openCrate(a, cr);
@@ -365,7 +415,7 @@ function follow(match, a, dt, speed) {
     if (ai.pi >= ai.path.length) {
       // path ended short of the goal (building interior, blocked cell)
       if (ai.goal.via?.length) { ai.goal.via.shift(); ai.path = null; }
-      else if (gd < 3.2) arrive(match, a);
+      else if (gd < 3.2 || (ai.goalKind === 'perch' && a.y > (ai.goal.y ?? 0) - 1.5)) arrive(match, a); // roof edge: near enough is the perch
       else {
         if (ai.goalKind === 'buy') ai.shopT = match.time + 15;
         ai.goal = null;
@@ -395,6 +445,106 @@ function ride(match, a, dt) {
   const leader = leaderOf(a);
   ai.leaveT = leader && leader.car === a.car ? 0 : (ai.leaveT ?? 0) + dt;
   if (ai.leaveT > 0.4 + (a.id % 3) * 0.25) match.leaveCar(a);
+}
+
+// a window on the side of building b facing the target, stood 0.95 m inside
+// it. Window centres use the same spacing formula as shared/map.js building().
+function windowPos(b, t) {
+  const dx = t.x - b.x, dz = t.z - b.z, dl = Math.hypot(dx, dz) || 1;
+  const sides = [
+    { nx: 0, nz: -1, a0: b.x0, a1: b.x1, at: (m) => [m, b.z0 + 0.95] },
+    { nx: 0, nz: 1, a0: b.x0, a1: b.x1, at: (m) => [m, b.z1 - 0.95] },
+    { nx: -1, nz: 0, a0: b.z0 + 0.3, a1: b.z1 - 0.3, at: (m) => [b.x0 + 0.95, m] },
+    { nx: 1, nz: 0, a0: b.z0 + 0.3, a1: b.z1 - 0.3, at: (m) => [b.x1 - 0.95, m] },
+  ];
+  let best = null, bestScore = Infinity;
+  for (const s of sides) {
+    if ((s.nx * dx + s.nz * dz) / dl < 0.3) continue; // wrong side of the building
+    const len = s.a1 - s.a0, n = Math.floor((len - 1.0) / 3.1);
+    for (let i = 0; i < n; i++) {
+      const [x, z] = s.at(s.a0 + (len * (i + 0.5)) / n);
+      const wx = t.x - x, wz = t.z - z, wl = Math.hypot(wx, wz) || 1;
+      const score = 1 - (s.nx * wx + s.nz * wz) / wl; // 0 = shooting straight out
+      if (score < bestScore) { bestScore = score; best = { x, z }; }
+    }
+  }
+  return bestScore < 0.45 ? best : null;
+}
+
+// In a longer fight, take a shooting position instead of strafing in the
+// open: the roof edge if this building has roof access, else an upper-floor
+// window. Only from inside / right next to the building, only when healthy,
+// and on a long cooldown, so it never becomes a suicidal stair run.
+function tryPerch(match, a, t, dist) {
+  const ai = a.ai;
+  ai.perchT = match.time + 7; // failed attempts retry later, not every tick
+  if (ai.skill < 0.3 || dist < 24 || a.health + a.armor < 120 || match.time - a.lastDamage < 2.5) return false;
+  const here = interiorAt(a.x, a.z);
+  let b = here;
+  if (!b) {
+    if (dist < 30) return false;
+    let bd = 7; // metres from the footprint edge, not the centre
+    for (const c of MAP.interiors) {
+      if (!c.stairs.length || !c.roofAccess) continue;
+      const d = Math.hypot(clamp(a.x, c.x0, c.x1) - a.x, clamp(a.z, c.z0, c.z1) - a.z);
+      if (d < bd) { bd = d; b = c; }
+    }
+    if (!b) return false;
+  }
+  if (!b.stairs.length || interiorAt(t.x, t.z) === b) return false;
+  const wid = a.weapons[a.cur]?.id;
+  const roofY = b.base + 0.08 + b.floors * 3.2;
+  if (b.roofAccess && (dist > 38 || wid === 'sniper' || wid === 'ar' || wid === 'lmg')) {
+    let px = clamp(t.x, b.x0 + 1.3, b.x1 - 1.3), pz = clamp(t.z, b.z0 + 1.3, b.z1 - 1.3);
+    if (Math.hypot(px - b.x, pz - b.z) < 2) { // target dead ahead: step to that edge
+      const fx = (t.x - b.x) / (dist || 1), fz = (t.z - b.z) / (dist || 1);
+      px = clamp(b.x + fx * ((b.x1 - b.x0) / 2 - 1.3), b.x0 + 1.3, b.x1 - 1.3);
+      pz = clamp(b.z + fz * ((b.z1 - b.z0) / 2 - 1.3), b.z0 + 1.3, b.z1 - 1.3);
+    }
+    ai.perchT = match.time + 26;
+    setGoal(ai, px, pz, 'perch', null, a.y < roofY - 1 ? viaUp(b, roofY) : []);
+    ai.goal.y = roofY;
+    return true;
+  }
+  if (here === b && a.y > b.base + 2.6) { // already upstairs: shoot from a window
+    const w = windowPos(b, t);
+    if (!w) return false;
+    ai.perchT = match.time + 26;
+    setGoal(ai, w.x, w.z, 'perch');
+    ai.goal.y = a.y;
+    return true;
+  }
+  return false;
+}
+
+// Cover a squadmate in the same fight: an anchor at our preferred range from
+// the target but swung ~45 degrees around it from the mate, so the pair
+// crossfires instead of stacking. Cached briefly; squad-sized loops only.
+function coverAnchor(match, a, t, pref) {
+  const ai = a.ai;
+  if (ai.anchor && match.time < ai.anchorT) return ai.anchor;
+  ai.anchorT = match.time + 0.9;
+  ai.anchor = null;
+  let mate = null, md = 50;
+  for (const m of a.squad.members) {
+    if (m === a || m.state !== ST.GROUND) continue;
+    const busy = m.ai?.target === t || m.plateT > 0 || m.reloadT > 0 || m.reviver;
+    if (!busy) continue;
+    const d = Math.hypot(m.x - a.x, m.z - a.z);
+    if (d < md) { md = d; mate = m; }
+  }
+  if (!mate) return null;
+  const idx = a.squad.members.indexOf(a);
+  const ux = mate.x - t.x, uz = mate.z - t.z, ul = Math.hypot(ux, uz) || 1;
+  const hurtMate = mate.plateT > 0 || mate.reloadT > 0 || mate.health + mate.armor < 110;
+  for (const sign of [idx % 2 ? 1 : -1, idx % 2 ? -1 : 1]) {
+    const ang = sign * 0.8, cos = Math.cos(ang), sin = Math.sin(ang);
+    const rx = (ux / ul) * cos - (uz / ul) * sin, rz = (ux / ul) * sin + (uz / ul) * cos;
+    let x = t.x + rx * pref, z = t.z + rz * pref;
+    if (hurtMate) { x = x * 0.6 + mate.x * 0.4; z = z * 0.6 + mate.z * 0.4; } // stay close enough to trade
+    if (!NAV.isBlocked(x, z)) { ai.anchor = { x, z }; break; }
+  }
+  return ai.anchor;
 }
 
 function onGround(match, a, dt) {
@@ -465,6 +615,25 @@ function onGround(match, a, dt) {
     ai.crouchT -= dt;
     crouch = ai.crouchT > 0;
     const fx = dx / dist, fz = dz / dist;
+    // window/roof shooting position: go there, then hold it and shoot
+    if (ai.hold && (match.time > ai.hold.until || dist < 16)) ai.hold = null;
+    if (!ai.hold && ai.goalKind !== 'perch' && match.time > ai.perchT) tryPerch(match, a, t, dist);
+    if (ai.goalKind === 'perch' && ai.goal) {
+      follow(match, a, dt, PLAYER.walk);
+      wantsMove = Math.hypot(a.vx, a.vz) > 0.5;
+      if (Math.abs(wrap(yaw - a.yaw)) < 0.25 && canSee(match, a, t)) aimAndFire(match, a, t, dist, dt);
+      finishMove(match, a, dt, wantsMove, false, sprint);
+      return;
+    }
+    if (ai.hold) {
+      const hx = ai.hold.x - a.x, hz = ai.hold.z - a.z, hd = Math.hypot(hx, hz);
+      if (hd > 1.0) { a.vx = (hx / hd) * 3.4; a.vz = (hz / hd) * 3.4; }
+      else { a.vx = -fz * ai.strafe * 0.5; a.vz = fx * ai.strafe * 0.5; } // small peek shuffle
+      wantsMove = Math.hypot(a.vx, a.vz) > 0.5;
+      if (Math.abs(wrap(yaw - a.yaw)) < 0.25 && canSee(match, a, t)) aimAndFire(match, a, t, dist, dt);
+      finishMove(match, a, dt, wantsMove, false, sprint);
+      return;
+    }
     // target inside a building and we are not (or the reverse): path through
     // the door instead of strafing into the wall
     if (dist > 3 && interiorAt(a.x, a.z) !== interiorAt(t.x, t.z)) {
@@ -481,9 +650,17 @@ function onGround(match, a, dt) {
     if (ai.goalKind === 'zone' && ai.goal && match.gasDps() && Math.hypot(a.x - match.zone.x, a.z - match.zone.z) > match.zone.r) {
       follow(match, a, dt, PLAYER.walk);
     } else {
-      const side = crouch ? 0 : ai.strafe * 0.8;
-      a.vx = (fx * fwd - fz * side) * 3.6;
-      a.vz = (fz * fwd + fx * side) * 3.6;
+      // cover the mate in this fight: swing to the crossfire anchor, then strafe there
+      const anchor = !hurt && dist > 14 ? coverAnchor(match, a, t, pref) : null;
+      const ad = anchor ? Math.hypot(anchor.x - a.x, anchor.z - a.z) : 0;
+      if (anchor && ad > 2.2) {
+        a.vx = ((anchor.x - a.x) / ad) * 3.8;
+        a.vz = ((anchor.z - a.z) / ad) * 3.8;
+      } else {
+        const side = crouch ? 0 : ai.strafe * 0.8;
+        a.vx = (fx * fwd - fz * side) * 3.6;
+        a.vz = (fz * fwd + fx * side) * 3.6;
+      }
     }
     wantsMove = Math.hypot(a.vx, a.vz) > 0.5;
     if (Math.abs(wrap(yaw - a.yaw)) < 0.25) aimAndFire(match, a, t, dist, dt);
@@ -497,6 +674,7 @@ function onGround(match, a, dt) {
       }
     }
   } else {
+    ai.hold = null; // fight over: the perch is just a roof again
     if (a.armor < PLAYER.maxArmor - 40 && a.plates > 0 && a.plateT <= 0) match.startPlate(a);
     const w = a.weapons[a.cur];
     if (w && w.ammo < WEAPONS[w.id].mag * 0.5 && a.reloadT <= 0) {

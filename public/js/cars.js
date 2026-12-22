@@ -4,11 +4,23 @@ import * as THREE from 'three';
 import { carParts, carMaterial } from './vehicles.js';
 import { CAR, distToCar, stepCar, rayCar, pushOut } from '../../shared/vehicle.js';
 
-export const CAR_NAMES = { sedan: 'SEDAN', suv: 'SUV', truck: 'TRUCK', van: 'VAN', police_car: 'CRUISER', suv_luxury: '4X4' };
+export const CAR_NAMES = { sedan: 'SEDAN', suv: 'SUV', truck: 'TRUCK', van: 'VAN', police_car: 'CRUISER', suv_luxury: '4X4', boat: 'BOAT' };
 
 const lerp = (a, b, k) => a + (b - a) * k;
 const angLerp = (a, b, k) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
 
+function boatParts() {
+  const geos = [];
+  const add = (w,h,d,x,y,z,c,ry=0) => { const g=new THREE.BoxGeometry(w,h,d); if(ry)g.rotateY(ry); g.translate(x,y,z); const n=g.attributes.position.count, arr=new Float32Array(n*3), col=new THREE.Color(c); for(let i=0;i<n;i++)arr.set([col.r,col.g,col.b],i*3); g.setAttribute('color',new THREE.BufferAttribute(arr,3)); g.deleteAttribute('uv'); geos.push(g.toNonIndexed()); };
+  add(1.9,0.55,5.2,0,0.35,0,0x24506e); add(1.5,0.18,4.4,0,0.68,-0.2,0xd8dee6); add(1.2,0.7,1.2,0,1.0,0.7,0xe8e8e8); add(1.24,0.3,0.06,0,1.12,0.08,0x6fb0d8);
+  add(0.5,0.6,0.35,0,0.55,-2.75,0x17181a); add(1.7,0.12,0.8,0,0.62,2.15,0x2f6fb5,0.0);
+  // merge manually via BufferGeometryUtils would need import; use group-like single geometry from first + attach rest as wheels pivots is wrong, so merge positions
+  let total=0; for(const g of geos) total+=g.attributes.position.count;
+  const pos=new Float32Array(total*3), nor=new Float32Array(total*3), col=new Float32Array(total*3); let o=0;
+  for(const g of geos){ pos.set(g.attributes.position.array,o*3); nor.set(g.attributes.normal.array,o*3); col.set(g.attributes.color.array,o*3); o+=g.attributes.position.count; }
+  const body=new THREE.BufferGeometry(); body.setAttribute('position',new THREE.BufferAttribute(pos,3)); body.setAttribute('normal',new THREE.BufferAttribute(nor,3)); body.setAttribute('color',new THREE.BufferAttribute(col,3));
+  return { body, wheels: [] };
+}
 export class Cars {
   constructor(scene, map, world, effects) {
     this.map = map;
@@ -18,11 +30,12 @@ export class Cars {
     this.root = new THREE.Group();
     scene.add(this.root);
     this.list = map.vehicles.map((v, id) => this.build(v, id));
+    for (const [x, z, yaw] of [[-255,150,0.4],[-240,190,-0.3],[-265,110,0.9]]) this.list.push(this.build({ type: 'boat', paint: 'boat', x, y: 0.1, z, yaw }, this.list.length));
     this.reset();
   }
 
   build(spawn, id) {
-    const { body, wheels } = carParts(spawn.type, spawn.paint);
+    const { body, wheels } = spawn.type === 'boat' ? boatParts() : carParts(spawn.type, spawn.paint);
     const group = new THREE.Group();
     group.rotation.order = 'YXZ';
     const meshes = [];
@@ -51,7 +64,7 @@ export class Cars {
   reset(rows) {
     for (const c of this.list) {
       const { x, y, z, yaw } = c.spawn;
-      Object.assign(c, { x, y, z, yaw, speed: 0, steer: 0, hp: CAR.hp, seats: [0, 0, 0, 0], dead: false, buf: [], local: false, smokeT: 0 });
+      Object.assign(c, { x, y, z, yaw, speed: 0, steer: 0, hp: CAR.hp, fuel: 100, seats: [0, 0, 0, 0], dead: false, buf: [], local: false, smokeT: 0 });
       this.paint(c, carMaterial);
     }
     for (const row of rows ?? []) this.apply(row);
@@ -61,11 +74,12 @@ export class Cars {
   paint(c, material) { for (const m of c.meshes) m.material = material; }
 
   // a row from the server; without a time it takes effect at once
-  apply([id, x, y, z, yaw, speed, steer, hp, seats], time) {
+  apply([id, x, y, z, yaw, speed, steer, hp, seats, type, fuel], time) {
     const c = this.list[id];
     if (!c) return;
     c.hp = hp;
     c.seats = seats;
+    if (fuel !== undefined) c.fuel = fuel;
     if (hp <= 0 && !c.dead) {
       c.dead = true;
       this.paint(c, this.burnt);

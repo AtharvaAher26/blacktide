@@ -8,6 +8,35 @@ export const value = (w) => (w ? VALUE[w.wid ?? w.id] + w.rarity * 0.6 : -5);
 const PRICE = Object.fromEntries(SHOP.map((i) => [i.id, i.price]));
 const poorGuns = (a) => Math.min(value(a.weapons[0]), value(a.weapons[1])) < 4;
 
+// ---------- squad claims ----------
+// One bot per job: mates claim the crate / loot / building / contract / buy
+// run they are heading for, so a squad spreads over a POI and clears it
+// together instead of four bots chasing the same crate. Claims live on the
+// squad object, expire on their own, and die with their owner. Checking is a
+// single Map lookup; claiming prunes the (tiny) map only when it grows.
+export function claim(match, a, key, ttl = 30) {
+  const map = a.squad._claims ?? (a.squad._claims = new Map());
+  if (map.size > 24) for (const [k, v] of map) if (v.until <= match.time) map.delete(k);
+  const cur = map.get(key);
+  if (cur && cur.id !== a.id && cur.until > match.time) {
+    const owner = a.squad.members.find((m) => m.id === cur.id);
+    if (owner && owner.state !== ST.DEAD) return false;
+  }
+  map.set(key, { id: a.id, until: match.time + ttl });
+  return true;
+}
+export function claimedByMate(match, a, key) {
+  const cur = a.squad._claims?.get(key);
+  if (!cur || cur.id === a.id || cur.until <= match.time) return false;
+  const owner = a.squad.members.find((m) => m.id === cur.id);
+  return !!owner && owner.state !== ST.DEAD;
+}
+export function releaseClaim(a, key) {
+  const map = a.squad._claims;
+  if (map?.get(key)?.id === a.id) map.delete(key);
+}
+export const buildingKey = (b) => `bldg:${Math.round(b.x)},${Math.round(b.z)}`;
+
 // ---------- cover ----------
 
 // can one point be seen from another? cars get in the way too, except the one the target sits in
@@ -24,6 +53,13 @@ export function findCover(match, a, tx, ty, tz, needPeek) {
   let best = null, bestScore = Infinity;
   const now = Math.hypot(tx - a.x, tz - a.z);
   const phase = match.rand() * 6.28;
+  // prefer cover that keeps the squad together: bias towards the nearest mate
+  let mate = null, mateD = 45;
+  for (const m of a.squad.members) {
+    if (m === a || m.state !== ST.GROUND) continue;
+    const d = Math.hypot(m.x - a.x, m.z - a.z);
+    if (d < mateD) { mateD = d; mate = m; }
+  }
   for (const r of [1.6, 3, 4.6, 6.5, 9]) {
     for (let i = 0; i < 12; i++) {
       const angle = phase + (i / 12) * Math.PI * 2 + r;
@@ -38,7 +74,8 @@ export function findCover(match, a, tx, ty, tz, needPeek) {
       const peek = clearLine(match, x, y + PLAYER.eyeStand, z, tx, ty - 0.45, tz);
       if (needPeek && !peek) continue;
       const closer = Math.hypot(tx - x, tz - z) < now - 4;
-      const score = r - (peek ? 3.5 : 0) + (closer ? 3 : 0) + match.rand();
+      const apart = mate ? Math.max(0, Math.hypot(mate.x - x, mate.z - z) - 16) * 0.09 : 0;
+      const score = r - (peek ? 3.5 : 0) + (closer ? 3 : 0) + apart + match.rand();
       if (score < bestScore) { bestScore = score; best = { x, z, peek }; }
     }
   }
@@ -93,12 +130,15 @@ export function errand(match, a, leader) {
     if (list.length) {
       // bringing a friend back is worth a long walk, a human most of all
       const urgent = list[0] === 'redeploy' && (!leader || a.squad.members.some((m) => !m.bot && m.state === ST.DEAD));
-      let best = null, bd = urgent ? 230 : 70;
-      for (const b of MAP.buyStations) {
-        const d = away(b[0], b[2]);
-        if (d < bd && safe(b[0], b[2]) && (urgent || close(b[0], b[2]))) { bd = d; best = b; }
+      // one shopper per squad (a redeploy run is the exception: whoever can, goes)
+      if (urgent || !claimedByMate(match, a, 'buy')) {
+        let best = null, bd = urgent ? 230 : 70;
+        for (const b of MAP.buyStations) {
+          const d = away(b[0], b[2]);
+          if (d < bd && safe(b[0], b[2]) && (urgent || close(b[0], b[2]))) { bd = d; best = b; }
+        }
+        if (best) return { x: best[0], z: best[2], kind: 'buy' };
       }
-      if (best) return { x: best[0], z: best[2], kind: 'buy' };
     }
   }
 
@@ -112,16 +152,19 @@ export function errand(match, a, leader) {
   if (k) {
     if (k.type === 'scavenger') {
       const cr = match.crates[k.crates[k.step]];
-      if (cr && !cr.open && away(cr.x, cr.z) < 160 && safe(cr.x, cr.z) && close(cr.x, cr.z)) return { x: cr.x, z: cr.z, kind: 'loot', ref: { crate: cr.id } };
+      // the mate who claimed this crate opens it; the rest loot around it
+      if (cr && !cr.open && !claimedByMate(match, a, `crate:${cr.id}`) && away(cr.x, cr.z) < 160 && safe(cr.x, cr.z) && close(cr.x, cr.z)) return { x: cr.x, z: cr.z, kind: 'loot', ref: { crate: cr.id } };
     } else if (away(k.x, k.z) < (k.type === 'bounty' ? 110 : 180) && safe(k.x, k.z) && close(k.x, k.z)) {
-      return { x: k.x, z: k.z, kind: 'objective' };
+      // spread around the objective instead of stacking on one spot
+      const idx = a.squad.members.indexOf(a), ang = idx * 2.4, r = idx ? 3.5 : 0;
+      return { x: k.x + Math.cos(ang) * r, z: k.z + Math.sin(ang) * r, kind: 'objective' };
     }
   } else if (!a.squad.human && match.time > 35) {
     // contracts are left for the humans to pick in their own squads
     let best = null, bd = 90;
     for (const c of match.contracts) {
       const d = away(c.x, c.z);
-      if (!c.taken && d < bd && safe(c.x, c.z)) { bd = d; best = c; }
+      if (!c.taken && d < bd && safe(c.x, c.z) && !claimedByMate(match, a, `contract:${c.id}`)) { bd = d; best = c; }
     }
     if (best) return { x: best.x, z: best.z, kind: 'contract', ref: best.id };
   }

@@ -4,7 +4,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { ST, PLAYER, WEAPONS, AMMO_TYPES, RARITY, STREAKS } from '../../shared/config.js';
+import { ST, PLAYER, WEAPONS, AMMO_TYPES, RARITY, STREAKS, ATTACHMENTS } from '../../shared/config.js';
 import { generateMap } from '../../shared/map.js';
 import { World } from '../../shared/physics.js';
 import { buildWorld, createEnvironment } from './scene.js';
@@ -24,7 +24,7 @@ import { ViewModel } from './viewmodel.js';
 const $ = (id) => document.getElementById(id);
 const V3 = THREE.Vector3;
 const DEG = Math.PI / 180;
-const BASE_FOV = 72;
+let BASE_FOV = 72;
 const INTERP = 0.1;
 const now = () => performance.now() / 1000;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -36,8 +36,8 @@ const store = {
   set(v) { try { localStorage.setItem('blacktide', JSON.stringify(v)); } catch { /* storage can be blocked */ } },
 };
 const params = new URLSearchParams(location.search);
-const settings = { name: '', mode: 'solo', diff: 'regular', room: '', quality: 'auto', sens: 1, vol: 0.7, voice: true, ...store.get() };
-for (const k of ['room', 'mode', 'diff', 'quality', 'name']) if (params.has(k)) settings[k] = params.get(k);
+const settings = { name: '', mode: 'solo', diff: 'regular', variant: 'br', room: '', quality: 'auto', sens: 1, vol: 0.7, voice: true, fov: 72, colorblind: false, ...store.get() };
+for (const k of ['room', 'mode', 'diff', 'quality', 'name', 'variant']) if (params.has(k)) settings[k] = params.get(k);
 if (!settings.name) settings.name = 'Operator' + Math.floor(100 + Math.random() * 900);
 const save = () => store.set(settings);
 
@@ -245,7 +245,7 @@ async function deploy(fresh = false) {
   settings.room = $('room').value.trim().toLowerCase();
   save();
   try { await connect(); } catch (err) { $('menuerr').textContent = err.message; return; }
-  send({ t: 'join', name: settings.name, room: settings.room, mode: settings.mode, diff: settings.diff, fresh });
+  send({ t: 'join', name: settings.name, room: settings.room, mode: settings.mode, diff: settings.diff, variant: settings.variant, fresh });
 }
 
 function onLobby(m) {
@@ -288,6 +288,7 @@ function bindMenus() {
     paint();
   };
   seg('mode', 'mode');
+  if (document.querySelector('[data-seg="variant"]')) seg('variant', 'variant');
   seg('diff', 'diff');
   seg('quality', 'quality', (v) => applyQuality({ high: 2, medium: 1, low: 0 }[v] ?? 2));
   $('name').value = settings.name;
@@ -303,7 +304,7 @@ function bindMenus() {
     const url = new URL(location.href);
     url.search = '';
     const l = G.lobby;
-    if (l) for (const [k, v] of [['room', l.room], ['mode', l.mode], ['diff', l.diff]]) url.searchParams.set(k, v);
+    if (l) for (const [k, v] of [['room', l.room], ['mode', l.mode], ['diff', l.diff], ['variant', l.variant ?? 'br']]) url.searchParams.set(k, v);
     const field = $('invite');
     field.value = url.toString();
     field.classList.remove('hidden');
@@ -319,6 +320,11 @@ function bindMenus() {
   $('sens').oninput = (e) => { settings.sens = Number(e.target.value); save(); };
   $('vol').oninput = (e) => { settings.vol = Number(e.target.value); sound.setVolume(settings.vol); save(); };
   $('voice').onchange = (e) => { settings.voice = e.target.checked; sound.voice = settings.voice; save(); };
+  $('fov').value = settings.fov; BASE_FOV = settings.fov;
+  $('fov').oninput = (e) => { settings.fov = Number(e.target.value); BASE_FOV = settings.fov; save(); };
+  $('colorblind').checked = settings.colorblind;
+  document.body.classList.toggle('colorblind', settings.colorblind);
+  $('colorblind').onchange = (e) => { settings.colorblind = e.target.checked; document.body.classList.toggle('colorblind', settings.colorblind); save(); };
   $('resume').onclick = () => closeOverlay();
   $('quit1').onclick = () => leaveToMenu();
   $('quit2').onclick = () => leaveToMenu();
@@ -396,6 +402,9 @@ function startGame(m) {
   G.myId = m.id;
   G.squadId = m.squad;
   G.plane = m.plane;
+  G.variant = m.variant ?? 'br';
+  window.__blacktideNight = G.variant === 'night';
+  env?.setNight?.(window.__blacktideNight);
   G.offset = m.time - now();
   Object.assign(G, { car: null, camIdle: 0, carYaw: 0, carHit: 0, me: null, squad: [], zone: null, contract: null, gul: null, view: null, uav: null, pings: [], dead: false, targeting: null, holding: null, interaction: null, deathPos: null, pendingFall: 0, placement: 0, specIdx: -1, lockHintT: 0 });
   Object.assign(gun, { key: '', id: null, ammo: 0, reloadUntil: 0, lastShot: -9, nextShot: 0, lockCurUntil: 0, kick: 0, kickYaw: 0 });
@@ -424,8 +433,9 @@ function startGame(m) {
   setScreen('game');
   if (m.resumed) hud.announce('RECONNECTED', 'You are back in the fight');
   else {
-    hud.announce('KESTREL ISLAND', 'Press SPACE to jump · M for the map');
+    hud.announce(G.variant === 'tdm' ? 'DOWNTOWN TDM' : G.variant === 'night' ? 'KESTREL ISLAND — NIGHT' : G.variant === 'fast' ? 'FAST MATCH — 24 OPERATORS' : 'KESTREL ISLAND', G.variant === 'tdm' ? 'First team to 50 kills' : 'Press SPACE to jump · M for the map');
     sound.say('Welcome to Kestrel Island. Jump when ready.');
+    setTimeout(() => hud.announce('TIP', 'Z ping · 5-8 quick chat · Downtown has best loot'), 45000);
   }
   input.lock();
 }
@@ -475,13 +485,14 @@ function syncWeapons(me) {
   const t = now();
   const cur = t < gun.lockCurUntil && me.w[gun.cur] ? gun.cur : me.cur;
   const w = me.w[cur];
-  const key = w ? `${cur}:${w[0]}:${w[1]}` : '';
+  const key = w ? `${cur}:${w[0]}:${w[1]}:${(w[3] ?? []).join(',')}` : '';
   if (key !== gun.key) {
     gun.key = key;
     gun.cur = cur;
     gun.id = w?.[0] ?? null;
     gun.rarity = w?.[1] ?? 0;
     gun.ammo = w?.[2] ?? 0;
+    gun.att = w?.[3] ?? [];
     gun.reloadUntil = 0;
     sound.stopReload();
     gun.bloom = 0;
@@ -500,6 +511,7 @@ function onEvent(e) {
   switch (e.e) {
     case 'loot+': entities.addLoot(e.l); break;
     case 'loot-': entities.removeLoot(e.id); break;
+    case 'barrel': entities.removeBarrel(e.id); effects.explosion(vec(e.p), 6, camera.position); sound.explosion({ x: e.p[0], z: e.p[2] }); break;
     case 'crate': entities.openCrate(e.id); break;
     case 'roster': entities.addRoster(e.r); break;
     case 'note': hud.note(e.text, e.kind); break;
@@ -526,7 +538,7 @@ function onEvent(e) {
       showDeath('CAPTURED', 'Hauled off to the Gulag. Win the 1v1 to redeploy.', false);
       sound.say('You have been sent to the Gulag.');
       break;
-    case 'died':
+    case 'died': if (e.by) { send({ t: 'spec', id: e.by }); hud.announce('KILLCAM', `Watching ${e.byName ?? 'your killer'} · SPACE for next · V free-cam`); }
       showDeath(e.gulag ? 'GULAG LOST' : 'ELIMINATED', e.byName ? `by ${e.byName}` : 'by the gas', true);
       break;
     case 'eliminated':
@@ -624,6 +636,7 @@ function onTeleport(e) {
 
 function onEnd(m) {
   ticket.clear();
+  try { const st = JSON.parse(localStorage.getItem('blacktide-stats') || '{"matches":0,"wins":0,"kills":0,"damage":0}'); st.matches++; st.wins += m.win ? 1 : 0; st.kills += m.kills; st.damage += m.damage; st.xp = (st.xp ?? 0) + m.kills * 100 + Math.round(m.damage / 10) + (m.win ? 500 : 100); st.level = 1 + Math.floor(Math.sqrt(st.xp / 500)); const today = new Date().toDateString(); if (st.dailyDay !== today) { st.dailyDay = today; st.dailyKills = 0; } st.dailyKills = (st.dailyKills ?? 0) + m.kills; m.xpGain = m.kills * 100 + Math.round(m.damage / 10) + (m.win ? 500 : 100); localStorage.setItem('blacktide-stats', JSON.stringify(st)); m.career = st; } catch {}
   setScreen('end');
   hud.endScreen(m);
   sound.say(m.win ? 'Victory. Your squad is the last one standing.' : `Match over. You placed number ${m.placement}.`);
@@ -754,6 +767,7 @@ function lootName(l) {
   if (l.type === 'cash') return `$${l.extra}`;
   if (l.type === 'ammo') return `${l.extra} ammo`;
   if (l.type === 'streak') return STREAKS[l.extra];
+  if (l.type === 'att') return ATTACHMENTS[l.extra]?.name ?? 'Attachment';
   return { plates: 'Armor plates', nade: 'Frag', revive: 'Self-revive', mask: 'Gas mask' }[l.type] ?? 'Loot';
 }
 
@@ -802,10 +816,13 @@ function findInteraction() {
   for (const k of entities.contracts.values()) {
     if (near(k.x, k.y, k.z, 2.9) && !G.contract) return { type: 'contract', id: k.id, label: `Accept ${k.type.toUpperCase()} contract` };
   }
+  for (const [zx, zy, zz, tx, ty, tz] of [[10, 22, 5, 60, 8, 40], [60, 20, 40, 10, 9, 5], [-200, 18, 150, -150, 6, 110]]) {
+    if (Math.hypot(b.x - zx, b.z - zz) < 3 && Math.abs(b.y - zy) < 4) return { type: 'zipline', to: [tx, ty, tz], label: 'Ride zipline' };
+  }
   camera.getWorldDirection(fwd);
   let best = null, score = -1e9;
   for (const l of entities.loot.values()) {
-    if ((l.type !== 'w' && !(l.type === 'streak' && G.me.streak)) || !near(l.x, l.y, l.z, 3)) continue;
+    if ((l.type !== 'w' && l.type !== 'att' && !(l.type === 'streak' && G.me.streak)) || !near(l.x, l.y, l.z, 3)) continue;
     tmp.set(l.x, l.y + 0.1, l.z).sub(camera.position);
     const d = tmp.length();
     const s = tmp.dot(fwd) / d - d * 0.09;
@@ -813,7 +830,8 @@ function findInteraction() {
   }
   if (!best) {
     const c = cars.enterable(b, (id) => entities.roster.get(id)?.squad === G.squadId);
-    return c && { type: 'car', id: c.id, label: c.seats[0] ? `Get in the ${CAR_NAMES[c.type]}` : `Drive the ${CAR_NAMES[c.type]}` };
+    if (c && (c.hp < CAR.hp * 0.7 || (c.fuel ?? 100) < 25)) return { type: 'repair', id: c.id, label: `Repair + refuel ${CAR_NAMES[c.type]} ($500)` };
+    return c && { type: 'car', id: c.id, label: c.seats[0] ? `Get in the ${CAR_NAMES[c.type]} · Fuel ${Math.round(c.fuel ?? 100)}%` : `Drive the ${CAR_NAMES[c.type]} · Fuel ${Math.round(c.fuel ?? 100)}%` };
   }
   const color = best.type === 'w' ? RARITY[best.extra[1]].color : '#f4c13d';
   return { type: 'loot', id: best.id, label: `${best.type === 'w' ? 'Pick up' : 'Swap for'} <b style="color:${color}">${lootName(best)}</b>` };
@@ -824,7 +842,8 @@ function interact(it) {
     const id = it.type === 'self' ? G.myId : it.id;
     G.holding = { type: it.type, id, start: now() };
     send({ t: 'revive', id, on: true });
-  } else if (it.type === 'buy') openOverlay('buy');
+  } else if (it.type === 'zipline') { G.zip = { from: [local.body.x, local.body.y, local.body.z], to: it.to, t: 0 }; }
+  else if (it.type === 'buy') openOverlay('buy');
   else if (it.type === 'car') send({ t: 'car', a: 'enter', id: it.id });
   else if (it.type === 'exit') send({ t: 'car', a: 'exit' });
   else if (it.type === 'loadout') { G.loadoutDrop = it.id; openOverlay('loadout'); }
@@ -856,9 +875,12 @@ function handleKeys() {
   if (local.state === ST.PLANE && input.hit('Space') && !G.dead) send({ t: 'jump' });
   if (G.dead) {
     if (input.hit('Space')) nextSpectate();
+    if (input.hit('KeyV')) { G.freeCam = !G.freeCam; G.freePos = camera.position.clone(); }
     return;
   }
   if (input.hit('KeyZ') || input.hit('Mouse1')) ping();
+  const QC = { Digit5: 'Enemy here!', Digit6: 'Loot here', Digit7: 'Need plates', Digit8: 'Push with me!' };
+  for (const [k, text] of Object.entries(QC)) if (input.hit(k)) send({ t: 'chat', text });
 
   // interaction, including press-and-hold revives
   const it = (G.interaction = findInteraction());
@@ -956,7 +978,7 @@ function shoot(def, t, dt) {
   const ads = local.ads;
   const b = local.body;
   const speed = Math.hypot(b.vx, b.vz);
-  let spread = ads ? def.adsSpread : def.spread;
+  let spread = (ads ? def.adsSpread : def.spread) * (gun.att?.includes('grip') ? 0.72 : 1) * (gun.att?.includes('scope') && ads ? 0.75 : 1);
   spread *= 1 + Math.min(1, speed / 7) * (ads ? 0.35 : 0.7);
   if (!b.onGround) spread = spread * 2 + 1.5;
   if (local.crouch) spread *= 0.75;
@@ -987,7 +1009,7 @@ function shoot(def, t, dt) {
   // rt is the moment in match time that was on screen, so the server can rewind targets to it
   send({ t: 'fire', o: [r2(o.x), r2(o.y), r2(o.z)], d: dirs, rt: r3(G.renderTime ?? t + G.offset - INTERP) });
 
-  const [kickP, kickY] = def.recoil;
+  const [kickP, kickY] = def.recoil.map((v) => v * (gun.att?.includes('grip') ? 0.7 : 1));
   const k = ads ? 0.75 : 1;
   gun.kick += kickP * DEG * k * 0.75;
   gun.kickYaw += (Math.random() - 0.5) * 2 * kickY * DEG * k;
@@ -1019,7 +1041,7 @@ function updateCamera(dt, t) {
     fov += Math.min(10, Math.abs(c.speed) * 0.45);
   } else if (s === ST.GROUND || s === ST.GULAG || s === ST.DOWNED) {
     const def = WEAPONS[gun.id];
-    if (local.ads && def) fov = (2 * Math.atan(Math.tan((BASE_FOV * DEG) / 2) / def.zoom)) / DEG;
+    if (local.ads && def) fov = (2 * Math.atan(Math.tan((BASE_FOV * DEG) / 2) / (def.zoom * (gun.att?.includes('scope') ? 1.9 : 1)))) / DEG;
     else if (local.sprint || local.slideT > 0) fov += 6;
     camera.position.set(b.x, local.eyeY(dt), b.z);
     camera.rotation.set(
@@ -1050,6 +1072,19 @@ function updateCamera(dt, t) {
       camera.position.y += (Math.random() - 0.5) * 0.05;
     }
   } else {
+    if (G.freeCam) {
+      G.freePos ??= camera.position.clone();
+      const sp = 28 * dt, fx = -Math.sin(local.yaw), fz = -Math.cos(local.yaw);
+      if (input.down('KeyW')) { G.freePos.x += fx * sp; G.freePos.z += fz * sp; }
+      if (input.down('KeyS')) { G.freePos.x -= fx * sp; G.freePos.z -= fz * sp; }
+      if (input.down('KeyA')) { G.freePos.x += fz * sp; G.freePos.z -= fx * sp; }
+      if (input.down('KeyD')) { G.freePos.x -= fz * sp; G.freePos.z += fx * sp; }
+      if (input.down('Space')) G.freePos.y += sp;
+      if (input.down('ShiftLeft')) G.freePos.y -= sp;
+      camera.position.copy(G.freePos);
+      camera.lookAt(G.freePos.x + fx * 10, G.freePos.y + Math.sin(local.pitch) * 10, G.freePos.z + fz * 10);
+      return;
+    }
     // spectating: follow the target from behind, or circle the spot where we fell
     const target = G.view && entities.actors.get(G.view);
     let yaw;
@@ -1236,7 +1271,13 @@ function gameFrame(dt, t) {
     }
   } else if (movable) {
     const g = s === ST.GULAG ? nearestGulag(local.body) : null;
-    local.update(dt, input, Object.assign(moveCtx, {
+    if (G.zip) {
+      G.zip.t += dt / 4;
+      const k = Math.min(1, G.zip.t), [fx, fy, fz] = G.zip.from, [tx, ty, tz] = G.zip.to;
+      local.body.x = fx + (tx - fx) * k; local.body.y = fy + (ty - fy) * k - Math.sin(k * Math.PI) * 2; local.body.z = fz + (tz - fz) * k;
+      local.body.vx = local.body.vy = local.body.vz = 0;
+      if (k >= 1) G.zip = null;
+    } else local.update(dt, input, Object.assign(moveCtx, {
       control: !G.overlay,
       ads: !G.overlay && !G.targeting && input.down('Mouse2') && me.plate === 0,
       weapon: gun.id,

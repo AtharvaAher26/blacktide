@@ -21,7 +21,7 @@ export const wreckMaterial = new THREE.MeshStandardMaterial({ vertexColors: true
 export async function loadCars() {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
-  await Promise.all([...Object.keys(CARS), 'grenade'].map(async (type) => {
+  await Promise.all([...Object.keys(CARS).filter((t) => t !== 'boat'), 'grenade'].map(async (type) => {
     const gltf = await loader.loadAsync(`assets/models/${type}.glb`);
     models[type] = prepare(gltf.scene);
   }));

@@ -31,6 +31,8 @@ export class Sound {
     this.takes = {};
     this.reloading = [];
     this.playing = 0;
+    this.indoor = 0; // 0 = outdoors, 1 = fully indoors (see setIndoor)
+    this._foot = 1; // alternates own-footstep pan
   }
 
   unlock() {
@@ -44,6 +46,22 @@ export class Sound {
       comp.threshold.value = -16;
       comp.ratio.value = 6;
       this.master.connect(comp).connect(this.ctx.destination);
+      // indoor echo: generated impulse -> convolver -> wet gain -> master.
+      // _out() sends a slice of each sound here based on this.indoor.
+      const irLen = Math.floor(this.ctx.sampleRate * 1.6);
+      const ir = this.ctx.createBuffer(2, irLen, this.ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = ir.getChannelData(ch);
+        for (let i = 0; i < irLen; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / irLen) ** 2.6;
+      }
+      this.verb = this.ctx.createConvolver();
+      this.verb.buffer = ir;
+      this.verbWet = this.ctx.createGain();
+      this.verbWet.gain.value = 0.55;
+      const verbLp = this.ctx.createBiquadFilter();
+      verbLp.type = 'lowpass';
+      verbLp.frequency.value = 3400;
+      this.verb.connect(verbLp).connect(this.verbWet).connect(this.master);
       const len = this.ctx.sampleRate * 2;
       this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const d = this.noise.getChannelData(0);
@@ -96,18 +114,38 @@ export class Sound {
     if (this.master) this.master.gain.value = v;
   }
 
-  // returns an output node positioned in the stereo field, or null if inaudible
-  _out(pos, gain, range = 120, muffle = 1) {
+  // Indoor echo flag: sound.setIndoor(true|false) or a 0..1 amount.
+  // Own/near sounds gain room echo; distant outdoor sounds get muffled
+  // (heard through walls). Call whenever the local player enters/leaves
+  // a building; safe to call every frame with the same value.
+  setIndoor(v) {
+    this.indoor = Math.max(0, Math.min(1, typeof v === 'number' ? v : v ? 1 : 0));
+  }
+
+  // Returns an output node positioned in the stereo field, or null if
+  // inaudible. Direction: pan follows the bearing (sharper curve than a
+  // plain sine so off-axis shots localise), sounds behind you are duller
+  // and quieter. Distance: air absorption lowpass + speed-of-sound delay.
+  // opts: { echo: 0..1 extra reverb send, pan: -1..1 override }
+  _out(pos, gain, range = 120, muffle = 1, opts = {}) {
     if (!this.ctx) return null;
-    let g = gain, pan = 0, lp = 18000, delay = 0, dist = 0;
+    let g = gain, pan = opts.pan ?? 0, lp = 18000, delay = 0, dist = 0, behind = 1;
     if (pos) {
       const dx = pos.x - this.listener.x, dz = pos.z - this.listener.z;
       const d = (dist = Math.hypot(dx, dz));
       if (d > range * 3) return null;
       g *= 1 / (1 + (d / (range * 0.14)) ** 1.35);
-      const rx = Math.cos(this.listener.yaw), rz = -Math.sin(this.listener.yaw);
-      pan = d > 0.5 ? Math.max(-1, Math.min(1, (dx * rx + dz * rz) / d)) * 0.85 : 0;
-      lp = Math.max(700, 18000 / (1 + (d / 22) * muffle));
+      if (d > 0.5) {
+        const rx = Math.cos(this.listener.yaw), rz = -Math.sin(this.listener.yaw);
+        const side = (dx * rx + dz * rz) / d; // -1 left .. 1 right
+        const fwd = (dx * -Math.sin(this.listener.yaw) + dz * -Math.cos(this.listener.yaw)) / d;
+        pan = Math.sign(side) * Math.abs(side) ** 0.75 * 0.92;
+        if (fwd < 0) { g *= 1 + fwd * 0.22; behind = 1 + fwd * 0.45; } // behind: duller
+      }
+      // air absorption: ~8.6 kHz at 35 m, ~3.3 kHz at 100 m, ~1.4 kHz at
+      // 200 m for gunfire (muffle 0.8); muffle scales how fast highs die
+      lp = Math.max(380, 18000 / (1 + (d / 28) ** 1.35 * muffle)) * behind;
+      if (this.indoor > 0 && d > 6) lp *= 1 - 0.5 * this.indoor; // through walls
       delay = Math.min(0.6, d / 343);
     }
     if (g < 0.004) return null;
@@ -117,9 +155,16 @@ export class Sound {
     f.type = 'lowpass';
     f.frequency.value = lp;
     const p = this.ctx.createStereoPanner();
-    p.pan.value = pan;
+    p.pan.value = Math.max(-1, Math.min(1, pan));
     node.connect(f).connect(p).connect(this.master);
-    return { node, t: this.ctx.currentTime + delay, dist };
+    // room echo send: own/near sounds echo most indoors, far ones least
+    const echo = Math.max(opts.echo ?? 0, this.indoor * (pos ? Math.max(0.06, 0.4 - dist / 220) : 0.55));
+    if (echo > 0.01 && this.verb) {
+      const send = this.ctx.createGain();
+      send.gain.value = echo;
+      node.connect(send).connect(this.verb);
+    }
+    return { node, t: this.ctx.currentTime + delay, dist, pan: p.pan.value, lp };
   }
 
   _noise(out, { dur, freq = 2000, type = 'lowpass', q = 0.8, gain = 1, at = 0, sweep }) {
@@ -152,22 +197,28 @@ export class Sound {
 
   distanceTo(pos) { return pos ? Math.hypot(pos.x - this.listener.x, pos.z - this.listener.z) : 0; }
 
-  gun(id, pos) {
+  // gun(id, pos, opts?) — pos omitted = own weapon. opts.indoor (0..1)
+  // forces room echo for this shot (e.g. shooter inside a building).
+  gun(id, pos, opts = {}) {
     const gain = GUN_GAIN[id];
     if (gain === undefined) return;
-    const d = this.distanceTo(pos), range = id === 'sniper' ? 420 : 280; // gunfire carries
+    const d = this.distanceTo(pos), range = id === 'sniper' ? 460 : 300; // gunfire carries
     if (d > 90 && this.playing > 28) return; // plenty of distant fire already
     // close shots use the near microphone, distant ones a recording with its own echo
-    const far = Math.max(0, Math.min(1, (d - 35) / 70));
-    const out = this._out(pos, gain * (pos ? 1.1 : 0.85), range, 0.35);
+    const far = Math.max(0, Math.min(1, (d - 28) / 62));
+    const out = this._out(pos, gain * (pos ? 1.1 : 0.85), range, 0.8, { echo: (opts.indoor ?? 0) * 0.6 });
     if (!out) return;
     const take = this.takes[id] && pick(this.takes[id]);
     if (!take) return this._synthGun(out, id);
     const rate = 0.96 + Math.random() * 0.08;
     if (far < 1) this._play(out, take, { rate, gain: 1 - far * 0.9 });
     if (far > 0) this._play(out, `${id}_far`, { rate, gain: far });
-    // a low thump gives your own weapon weight
+    // a low thump gives your own weapon weight; heavy guns keep a faint
+    // chest-thump at range so distant sniper/shotgun fire still reads
     if (!pos) this._tone(out, { f0: id === 'sniper' || id === 'shotgun' ? 90 : 150, f1: 40, dur: 0.11, gain: 0.55 });
+    else if ((id === 'sniper' || id === 'shotgun') && d > 40) {
+      this._tone(out, { f0: 85, f1: 38, dur: 0.22, gain: 0.5 / (1 + d / 70), at: 0.02 });
+    }
   }
 
   _synthGun(out, id) {
@@ -177,19 +228,35 @@ export class Sound {
     this._tone(out, { f0: thump, f1: 40, dur: dur * 0.75, gain: 0.9 });
   }
 
-  // surface: 'grass' | 'road' | 'floor'
-  step(pos, surface, loud) {
-    const out = this._out(pos, (pos ? 0.8 : 0.3) * loud, 45);
+  // surface: 'grass' | 'road' | 'floor'; pos omitted = own feet.
+  // A surface transient is layered over the sample so steps stay readable
+  // (direction + surface) under gunfire; own steps alternate L/R pan.
+  step(pos, surface, loud, opts = {}) {
+    const own = !pos;
+    if (own) this._foot = -this._foot;
+    const out = this._out(pos, (pos ? 1.05 : 0.42) * loud, 55, 1.15,
+      { pan: own ? this._foot * 0.14 : undefined, echo: (opts.indoor ?? (surface === 'floor' ? 0.35 : 0)) * 0.5 });
     if (!out) return;
     const names = surface === 'floor' ? ['step_wood_1', 'step_wood_2', 'step_wood_3', 'step_stone']
       : surface === 'road' ? ['step_stone', 'step_gravel'] : ['step_grass_1', 'step_grass_2', 'step_gravel'];
-    if (this._play(out, pick(names), { rate: 0.9 + Math.random() * 0.2 })) return;
-    this._noise(out, { dur: 0.07, freq: surface === 'floor' ? 1500 : 650, type: 'bandpass', q: 0.9, gain: 1 });
+    const played = this._play(out, pick(names), { rate: 0.94 + Math.random() * 0.12 });
+    // transient: grass swish, road grit, floor knock
+    if (surface === 'floor') {
+      this._noise(out, { dur: 0.045, freq: 1700, type: 'bandpass', q: 1.4, gain: 0.5 });
+      this._tone(out, { f0: 150, f1: 85, dur: 0.07, gain: 0.32, type: 'triangle' });
+    } else if (surface === 'road') {
+      this._noise(out, { dur: 0.06, freq: 2600, type: 'highpass', gain: 0.34 });
+      this._noise(out, { dur: 0.09, freq: 900, type: 'bandpass', q: 0.8, gain: 0.4 });
+    } else {
+      this._noise(out, { dur: 0.1, freq: 3400, type: 'highpass', gain: 0.2 });
+      this._noise(out, { dur: 0.08, freq: 620, type: 'bandpass', q: 0.7, gain: 0.3 });
+    }
+    if (!played) this._noise(out, { dur: 0.07, freq: surface === 'floor' ? 1500 : 650, type: 'bandpass', q: 0.9, gain: 1 });
   }
 
   explosion(pos) {
     const d = this.distanceTo(pos);
-    const out = this._out(pos, 1.3, 340, 0.3);
+    const out = this._out(pos, 1.3, 340, 0.55);
     if (!out) return;
     const far = Math.max(0, Math.min(1, (d - 40) / 90));
     if (far < 1) this._play(out, pick(['boom_1', 'boom_2']), { gain: 1 - far, rate: 0.85 + Math.random() * 0.15 });
@@ -199,11 +266,42 @@ export class Sound {
   }
 
   jet(pos) {
-    const out = this._out(pos, 0.9, 420);
+    const out = this._out(pos, 0.9, 420, 0.7);
     if (!out) return;
     this._noise(out, { dur: 3.2, freq: 400, sweep: 2600, type: 'bandpass', q: 0.7, gain: 0.9, at: 0.4 });
     this._tone(out, { f0: 320, f1: 110, dur: 3, type: 'sawtooth', gain: 0.12, at: 0.6 });
   }
+
+  // Transport plane cue: sound.plane(pos) as it approaches/passes (pos =
+  // plane position; pan + lowpass follow it), or sound.plane() for a
+  // centred "plane incoming" swell. opts.dur seconds (default 4).
+  plane(pos, opts = {}) {
+    const dur = opts.dur ?? 4;
+    const out = this._out(pos, pos ? 1.0 : 0.5, 520, 0.65);
+    if (!out) return;
+    this._noise(out, { dur, freq: 240, sweep: 1500, type: 'bandpass', q: 0.55, gain: 0.85 });
+    this._noise(out, { dur: dur * 0.9, freq: 90, sweep: 300, type: 'lowpass', gain: 0.9, at: dur * 0.1 });
+    this._tone(out, { f0: 118, f1: 74, dur, type: 'sawtooth', gain: 0.1 }); // doppler fall
+    this._tone(out, { f0: 236, f1: 149, dur, type: 'triangle', gain: 0.06 });
+  }
+  planeCue(pos, opts) { this.plane(pos, opts); }
+
+  // Zone cues (no speech — pair with say() in main if wanted):
+  //   sound.zoneCue('warn')   circle closing soon, two soft beeps
+  //   sound.zoneCue('shrink') gas moving now, urgent falling pair + hiss
+  //   sound.zoneCue('final')  final circle, three rising notes
+  //   sound.zoneCue('safe')   inside the circle, single confirming note
+  zoneCue(kind = 'warn') {
+    if (kind === 'shrink') {
+      this.jingle([740, 494], 0.16, 'square', 0.14);
+      const out = this._out(null, 0.1);
+      if (out) this._noise(out, { dur: 0.9, freq: 2800, type: 'highpass', gain: 0.5, at: 0.05 });
+    } else if (kind === 'final') this.jingle([523, 659, 880], 0.14, 'triangle', 0.24);
+    else if (kind === 'safe') this.jingle([784], 0, 'sine', 0.16);
+    else this.jingle([659, 659], 0.22, 'sine', 0.18);
+  }
+  zoneWarn() { this.zoneCue('warn'); }
+  zoneShrink() { this.zoneCue('shrink'); }
 
   click(freq = 2400, at = 0, gain = 0.25) {
     const out = this._out(null, gain);

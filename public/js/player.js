@@ -49,16 +49,37 @@ export class LocalPlayer {
     const b = this.body, w = this.world;
     const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
     const px = b.x + fx * 0.75, pz = b.z + fz * 0.75;
-    let top = null;
+    // Candidate ledges in front of us, highest first.
+    const cands = [];
     for (const c of w.query(px - 0.15, pz - 0.15, px + 0.15, pz + 0.15, [])) {
       if (px + 0.15 < c.x0 || px - 0.15 > c.x1 || pz + 0.15 < c.z0 || pz - 0.15 > c.z1) continue;
-      if (c.y1 > b.y + 0.55 && c.y1 < b.y + 2.75 && c.y0 < b.y + 2.3 && (top === null || c.y1 > top)) top = c.y1;
+      if (c.y1 > b.y + 0.55 && c.y1 < b.y + 2.75 && c.y0 < b.y + 2.3) cands.push(c);
     }
-    if (top === null) return false;
-    for (const ahead of [0.85, 1.15, 0.6]) {
-      const tx = b.x + fx * ahead, tz = b.z + fz * ahead;
-      for (const h of [PLAYER.standH, PLAYER.crouchH]) {
-        if (w.fits(tx, top + 0.02, tz, h, b.r) && w.fits(b.x, top + 0.02, b.z, h, b.r * 0.8)) {
+    cands.sort((a, c) => c.y1 - a.y1);
+    // Is the vertical column the body sweeps through while rising clear of
+    // every box except the ledge itself? This is what stops a jump+mantle
+    // from passing through the floor slab overhead inside a building: the
+    // old check only verified standing room on top of the slab.
+    const columnClear = (x, z, y0, y1, r, skip) => {
+      for (const c of w.query(x - r, z - r, x + r, z + r, [])) {
+        if (c === skip) continue;
+        if (x + r > c.x0 && x - r < c.x1 && z + r > c.z0 && z - r < c.z1 && c.y1 > y0 && c.y0 < y1) return false;
+      }
+      return true;
+    };
+    for (const cand of cands) {
+      const top = cand.y1;
+      // Standing under the candidate (centre inside its footprint) means it
+      // is an overhead floor slab, not a ledge in front of us. A real ledge
+      // edge — including a slab edge at a stairwell opening — is ahead.
+      if (b.x > cand.x0 && b.x < cand.x1 && b.z > cand.z0 && b.z < cand.z1) continue;
+      for (const ahead of [0.85, 1.15, 0.6]) {
+        const tx = b.x + fx * ahead, tz = b.z + fz * ahead;
+        for (const h of [PLAYER.standH, PLAYER.crouchH]) {
+          if (!w.fits(tx, top + 0.02, tz, h, b.r) || !w.fits(b.x, top + 0.02, b.z, h, b.r * 0.8)) continue;
+          // The mantle animation rises at the current position before moving
+          // forward, so this column is the path the body actually sweeps.
+          if (!columnClear(b.x, b.z, b.y + 0.02, top + h, b.r * 0.8, cand)) continue;
           this.mantle = { from: [b.x, b.y, b.z], to: [tx, top + 0.02, tz], t: 0, dur: 0.24 + (top - b.y) * 0.09 };
           if (h === PLAYER.crouchH) this.crouch = true;
           this.slideT = 0;
@@ -162,6 +183,8 @@ export class LocalPlayer {
       if (this.crouch && this.slideT <= 0) {
         if (w.fits(b.x, b.y + 0.02, b.z, PLAYER.standH, b.r)) this.crouch = false;
       } else if (!this.tryMantle() && b.onGround) {
+        // Jump only from the ground, at exactly jump speed — assignment, not
+        // addition, so it can never stack into a double-jump.
         b.vy = PLAYER.jump;
         b.onGround = false;
         if (this.slideT > 0) { this.slideT = 0; this.crouch = false; }
@@ -172,6 +195,7 @@ export class LocalPlayer {
 
     b.h = this.height();
     b.vy -= PLAYER.gravity * dt;
+    if (b.vy > PLAYER.jump) b.vy = PLAYER.jump; // cap upward speed; physics caps again as a backstop
     if (!b.onGround) this.fallSpeed = Math.max(this.fallSpeed, -b.vy);
     const ox = b.x, oz = b.z;
     w.move(b, dt);

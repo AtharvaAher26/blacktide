@@ -133,11 +133,19 @@ function streakGeo() {
   return merge(L);
 }
 
+function attGeo(kind) {
+  const L = [];
+  box(L, 0.34, 0.05, 0.22, 0, 0.025, 0, 0x20262a);
+  if (kind === 'scope') { cyl(L, 0.035, 0.04, 0.3, 12, 0, 0.11, 0, 0x17181a, 0, Math.PI/2); cyl(L, 0.045, 0.045, 0.03, 12, 0.16, 0.11, 0, 0x6fb0d8, 0, Math.PI/2); box(L, 0.05,0.06,0.05, 0,0.16,0,0x2b3238); }
+  else if (kind === 'grip') { box(L, 0.07, 0.22, 0.07, 0, 0.15, 0, 0x2e3330, 0, 0, 0.35); box(L, 0.16,0.04,0.06, 0,0.27,0,0x454c45); }
+  else { cyl(L, 0.045, 0.045, 0.34, 14, 0, 0.1, 0, 0x24282c, 0, Math.PI/2); cyl(L, 0.048,0.048,0.03,14, -0.1,0.1,0,0x3d4630,0,Math.PI/2); }
+  return merge(L);
+}
 const cache = new Map();
 export function lootGeometry(type, extra) {
-  const key = type === 'ammo' ? `ammo:${extra}` : type;
+  const key = type === 'ammo' || type === 'att' ? `${type}:${extra}` : type;
   if (!cache.has(key)) {
-    cache.set(key, { cash: cashGeo, plates: platesGeo, revive: medkitGeo, mask: maskGeo, streak: streakGeo }[type]?.() ?? ammoGeo(extra));
+    cache.set(key, type === 'att' ? attGeo(extra) : ({ cash: cashGeo, plates: platesGeo, revive: medkitGeo, mask: maskGeo, streak: streakGeo }[type]?.() ?? ammoGeo(extra)));
   }
   return cache.get(key);
 }

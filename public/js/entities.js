@@ -128,6 +128,8 @@ export class Entities {
     if (!start) return;
     for (const r of start.roster) this.addRoster(r);
     for (const l of start.loot) this.addLoot(l);
+    this.barrels = new Map();
+    for (const [id, x, y, z] of start.barrels ?? []) { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.95, 14), new THREE.MeshStandardMaterial({ color: 0xc4392d, roughness: 0.6 })); m.position.set(x, y + 0.48, z); m.castShadow = true; this.root.add(m); this.barrels.set(id, m); }
     for (const c of start.crates) this.addCrate(c);
     for (const c of start.contracts) this.addContract(c);
   }
@@ -275,6 +277,7 @@ export class Entities {
   // ---------- loot ----------
   addLoot([id, type, x, y, z, extra]) { this.loot.set(id, { id, type, x, y, z, extra }); this.lootAcc = 1; }
 
+  removeBarrel(id) { const m = this.barrels?.get(id); if (m) { this.root.remove(m); this.barrels.delete(id); } }
   removeLoot(id) {
     this.loot.delete(id);
     const m = this.lootMeshes.get(id);

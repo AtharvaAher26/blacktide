@@ -4,6 +4,12 @@ export const TICK_RATE = 30;
 export const SNAP_RATE = 20;
 export const LOBBY_SIZE = 64; // total match capacity: human players + bots filling empty slots
 export const MODES = { solo: 1, duos: 2, quads: 4 };
+export const VARIANTS = { br: { size: 64 }, night: { size: 64 }, fast: { size: 24 }, tdm: { size: 32 } };
+export const ATTACHMENTS = {
+  scope: { name: '3x Scope', zoom: 1.9, spread: 0.75 },
+  grip: { name: 'Angled Grip', spread: 0.72, recoil: 0.7 },
+  suppressor: { name: 'Suppressor', quiet: true, dmg: 0.96 },
+};
 
 export const ST = { PLANE: 0, FREEFALL: 1, CHUTE: 2, GROUND: 3, DOWNED: 4, DEAD: 5, GULAG_WAIT: 6, GULAG: 7 };
 export const FL = { CROUCH: 1, SPRINT: 2, SLIDE: 4, ADS: 8, FIRING: 16, RELOADING: 32, PLATING: 64, AIR: 128, VEHICLE: 256 };

@@ -1,6 +1,10 @@
 // Collision, character movement and ray casting against the generated map.
 const CELL = 8;
 const STEP = 0.55;
+const EPS = 1e-4;
+// Hard cap on upward speed (PLAYER.jump is 5.9). Anything faster is a stacked
+// double-jump or bad state, and must never tunnel through a floor slab.
+export const MAX_RISE_VY = 6.5;
 const key = (cx, cz) => (cx + 2048) * 8192 + (cz + 2048);
 
 export class World {
@@ -74,7 +78,10 @@ export class World {
       if (body.x + r <= b.x0 || body.x - r >= b.x1 || body.z + r <= b.z0 || body.z - r >= b.z1) continue;
       if (body.y >= b.y1 - 1e-4 || body.y + body.h <= b.y0 + 1e-4) continue;
       const rise = b.y1 - body.y;
-      if (rise <= STEP && this.fits(body.x, b.y1 + 0.001, body.z, body.h, r)) {
+      // Step up only onto a real step whose base is at/below our feet. An
+      // overhead floor slab (underside above our feet) is a ceiling, never a
+      // step, even if our feet are within STEP of its top while penetrating it.
+      if (rise <= STEP && b.y0 <= body.y + 0.1 && this.fits(body.x, b.y1 + 0.001, body.z, body.h, r)) {
         body.y = b.y1 + 0.001;
         continue;
       }
@@ -86,6 +93,7 @@ export class World {
 
   // body: { x, y, z, vx, vy, vz, h, r, onGround }
   move(body, dt) {
+    if (body.vy > MAX_RISE_VY) body.vy = MAX_RISE_VY;
     const m = Math.max(Math.abs(body.vx), Math.abs(body.vy), Math.abs(body.vz)) * dt;
     const steps = Math.max(1, Math.ceil(m / 0.22));
     const sdt = dt / steps;
@@ -104,14 +112,24 @@ export class World {
     const list = this.query(body.x - r, body.z - r, body.x + r, body.z + r, this.tmp);
     for (const b of list) {
       if (body.x + r <= b.x0 || body.x - r >= b.x1 || body.z + r <= b.z0 || body.z - r >= b.z1) continue;
-      if (body.y >= b.y1 || body.y + body.h <= b.y0) continue;
-      if (body.vy <= 0 && prevY >= b.y1 - 0.35) {
+      // Swept floor/ceiling collision, both directions, with no snap
+      // tolerance: landing requires the feet to have started this step at or
+      // above the top face, and a ceiling hit requires the head to have
+      // started at or below the underside. The old 0.35m tolerance let a
+      // body that had penetrated a slab from below snap up on top of it.
+      if (body.vy <= 0 && prevY >= b.y1 - EPS && body.y <= b.y1) {
         body.y = b.y1;
         body.vy = 0;
         body.onGround = true;
-      } else if (body.vy > 0 && prevY + body.h <= b.y0 + 0.35) {
+      } else if (body.vy > 0 && prevY + body.h <= b.y0 + EPS && body.y + body.h >= b.y0) {
         body.y = b.y0 - body.h;
         body.vy = 0;
+      } else if (body.y < b.y1 && body.y + body.h > b.y0 && prevY < b.y1 - EPS && prevY + body.h <= b.y1 + EPS && b.y0 > prevY + EPS) {
+        // Already penetrating an overhead box (entered sideways, mantled or
+        // teleported into it) with the head still below its top: resolve back
+        // underneath it, never pop out on top.
+        body.y = b.y0 - body.h;
+        if (body.vy > 0) body.vy = 0;
       }
     }
     const th = this.map.height(body.x, body.z);

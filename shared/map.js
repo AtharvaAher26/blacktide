@@ -21,6 +21,27 @@ export const POIS = [
   { id: 'mill', name: 'TIMBER YARD', x: 225, z: -20, r: 42, h: 9 },
 ];
 
+// named districts (same data as POIS; exported under both names)
+export const DISTRICTS = POIS;
+
+// River from the west coast to a headwater lake south-west of downtown. It
+// crosses exactly two roads; both crossings get a bridge. The channel bed is
+// below the water plane (y=0) and below nav's walkable height, so the river
+// is a real barrier and the bridges are the crossings. Nav has no notion of
+// a deck over low ground (terrain height decides), so each bridge sits on a
+// raised causeway strip hidden under the deck: that is what lets bots and
+// vehicles actually path/drive across instead of treating the span as water.
+export const RIVER = [[-308, 38], [-262, 48], [-218, 60], [-172, 72], [-128, 88], [-88, 104], [-52, 126]];
+export const BRIDGES = [
+  { x: -206.2, z: 63, axis: 'z', len: 36, wid: 9.5, deckY: 3.8 }, // quarry-harbor road
+  // harbor-downtown road crosses diagonally, so the long rails have gaps where it enters/leaves
+  { x: -97, z: 101, axis: 'x', len: 40, wid: 10, deckY: 6.5, gaps: { n: [-101, -89], s: [-117, -105] }, approach: [-124, 114, -70, 88] },
+];
+// Tunnel under Radar Ridge: a roofed trench (the heightfield cannot have
+// ground over a void, and physics snaps bodies up to terrain height, so the
+// trench floor IS the terrain and the ridge over it is collision boxes).
+export const TUNNEL = { x0: -18, x1: 58, z: -239, half: 3.2, floorY: 12.5, roofY: 16.55 };
+
 const ROAD_LINKS = [
   ['harbor', 'downtown', 30], ['downtown', 'base', -20], ['downtown', 'airfield', 25], ['downtown', 'village', 18],
   ['downtown', 'farm', -15], ['airfield', 'radar', -20], ['radar', 'base', -18], ['airfield', 'quarry', -20],
@@ -37,6 +58,27 @@ function rawHeight(x, z, seed) {
   for (const p of POIS) {
     const d = Math.hypot(x - p.x, z - p.z);
     if (d < p.r + 35) h += (p.h - h) * smooth((p.r + 35 - d) / 35);
+  }
+  // river channel: bed at -1.1 (under the y=0 water plane), banks blend out
+  let rd = Math.hypot(x + 52, z - 126) - 6; // widened headwater lake
+  for (let i = 1; i < RIVER.length; i++) rd = Math.min(rd, distToSeg(x, z, RIVER[i - 1][0], RIVER[i - 1][1], RIVER[i][0], RIVER[i][1]));
+  if (rd < 14) h += (-1.1 - h) * (1 - smooth((rd - 5.5) / 8.5));
+  // bridge causeways: raise the bed under each deck so nav/vehicles can cross
+  for (const b of BRIDGES) {
+    const hl = b.len / 2;
+    const d = b.axis === 'x' ? distToSeg(x, z, b.x - hl, b.z, b.x + hl, b.z) : distToSeg(x, z, b.x, b.z - hl, b.x, b.z + hl);
+    if (d < b.wid / 2 + 5 && h < b.deckY - 0.3) h += (b.deckY - 0.3 - h) * (1 - smooth((d - b.wid / 2) / 5));
+    if (b.approach) { // road crosses diagonally: grade the road line itself up to deck level
+      const ad = distToSeg(x, z, b.approach[0], b.approach[1], b.approach[2], b.approach[3]);
+      if (ad < 10.5 && h < b.deckY - 0.3) h += (b.deckY - 0.3 - h) * (1 - smooth((ad - 5.5) / 5)); // wide: 4 m grid interpolation
+    }
+  }
+  // tunnel trench through the radar plateau, ramping back up at both portals
+  const tdz = Math.abs(z - TUNNEL.z);
+  if (tdz < 5.6 && x > TUNNEL.x0 - 20 && x < TUNNEL.x1 + 20) {
+    const along = Math.max(0, Math.min(1, (54 - Math.abs(x - 20)) / 16));
+    const floorY = 17 - (17 - TUNNEL.floorY) * smooth(along);
+    if (h > floorY) h += (floorY - h) * (1 - smooth((tdz - TUNNEL.half) / 2.4));
   }
   const q = Math.sqrt(Math.sqrt(x ** 4 + z ** 4));
   if (q > 280) h += (-7 - h) * smooth((q - 280) / 35);
@@ -55,6 +97,7 @@ export const CAR_SIZE = { length: 4.3, width: 1.95 };
 export const CARS = {
   sedan: { cabin: [0.2, 0.7] }, suv: { cabin: [0.1, 0.7] }, truck: { cabin: [0.4, 0.75] },
   van: { cabin: [0, 0.8] }, police_car: { cabin: [0.2, 0.7] }, suv_luxury: { cabin: [0, 0.7] },
+  boat: { cabin: [0.3, 0.7] }, // spawned by match.js, not placed by the map
 };
 const CAR_FOR = { paint_red: 'sedan', paint_blue: 'van', paint_green: 'suv', paint_white: 'police_car', yellow: 'suv_luxury', olive: 'truck' };
 
@@ -616,10 +659,73 @@ export function generateMap(seed = MAP_SEED) {
     for (let i = 0; i < 10; i++) lootSpots.push([x - 40 + rng() * 70, 0, z - 20 + rng() * 55, 'ground']);
     crateSpots.push([x - 25, height(x - 25, z + 32), z + 32, 1], [x + 3, height(x + 3, z + 4), z + 4, 1]);
   }
+  // ---------- bridges over the river ----------
+  for (const b of BRIDGES) {
+    const hl = b.len / 2, hw = b.wid / 2;
+    const x0 = b.axis === 'x' ? b.x - hl : b.x - hw, x1 = b.axis === 'x' ? b.x + hl : b.x + hw;
+    const z0 = b.axis === 'x' ? b.z - hw : b.z - hl, z1 = b.axis === 'x' ? b.z + hw : b.z + hl;
+    addBox(x0, b.deckY - 0.35, z0, x1, b.deckY, z1, 'concrete'); // deck (step up 0.3 from the causeway)
+    deco(x0 + 0.3, b.deckY, z0 + 0.3, x1 - 0.3, b.deckY + 0.03, z1 - 0.3, 'asphalt');
+    for (const t of [-0.34, 0, 0.34]) { // piers down into the channel
+      const px = b.axis === 'x' ? b.x + t * b.len : b.x, pz = b.axis === 'x' ? b.z : b.z + t * b.len;
+      cbox(px, -1.6, pz, b.axis === 'x' ? 1.3 : b.wid - 1.8, b.deckY + 1.25, b.axis === 'x' ? b.wid - 1.8 : 1.3, 'foundation');
+    }
+    // rails on the long sides (collision: keeps cars/bots on the deck, nav-blocked cells)
+    const rail = (rx0, rz0, rx1, rz1) => {
+      addBox(rx0, b.deckY, rz0, rx1, b.deckY + 0.55, rz1, 'concrete');
+      deco(rx0, b.deckY + 0.82, rz0, rx1, b.deckY + 0.95, rz1, 'darkmetal');
+    };
+    if (b.axis === 'z') {
+      rail(x0, z0, x0 + 0.28, z1);
+      rail(x1 - 0.28, z0, x1, z1);
+    } else {
+      rail(x0, z0, b.gaps.n[0], z0 + 0.28); rail(b.gaps.n[1], z0, x1, z0 + 0.28);
+      rail(x0, z1 - 0.28, b.gaps.s[0], z1); rail(b.gaps.s[1], z1 - 0.28, x1, z1);
+    }
+    footprints.push([x0 - 0.5, z0 - 0.5, x1 + 0.5, z1 + 0.5, 'prop']);
+    lootSpots.push([b.axis === 'x' ? b.x + hl - 3 : b.x + hw - 1.2, b.deckY + 0.05, b.axis === 'x' ? b.z - hw + 1.2 : b.z + hl - 3, 'mid']);
+    crateSpots.push([b.axis === 'x' ? x0 - 2.5 : x1 + 2.5, height(b.axis === 'x' ? x0 - 2.5 : x1 + 2.5, b.axis === 'x' ? z1 + 2 : z0 - 2.5), b.axis === 'x' ? z1 + 2 : z0 - 2.5, 1]);
+  }
+
+  // ---------- tunnel under Radar Ridge ----------
+  {
+    const { x0, x1, z, half, floorY, roofY } = TUNNEL;
+    addBox(x0, floorY - 0.25, z - half, x1, floorY + 0.02, z + half, 'asphalt'); // floor slab
+    addBox(x0, floorY - 0.7, z - half - 0.6, x1, roofY, z - half, 'concrete'); // walls
+    addBox(x0, floorY - 0.7, z + half, x1, roofY, z + half + 0.6, 'concrete');
+    addBox(x0, roofY, z - half - 0.9, x1, roofY + 0.4, z + half + 0.9, 'foundation'); // roof
+    // Terraced ridge cover over the roof. The bottom step reaches 7.4 m out:
+    // the 4 m height grid interpolates the trench slope that far, and a
+    // narrower cover left a pit strip beside each wall that trapped anyone
+    // crossing over the tunnel. Each step up is < 0.4 m.
+    addBox(x0 - 1, roofY + 0.4, z - 7.4, x1 + 1, roofY + 0.7, z + 7.4, 'foundation');
+    addBox(x0 + 1, roofY + 0.7, z - 5.4, x1 - 1, roofY + 1.0, z + 5.4, 'foundation');
+    addBox(x0 + 2, roofY + 1.0, z - 3.6, x1 - 2, roofY + 1.3, z + 3.6, 'concrete');
+    addBox(x0 + 4, roofY + 1.3, z - 2.0, x1 - 4, roofY + 1.55, z + 2.0, 'concrete');
+    for (const px of [x0, x1]) { // portal frames
+      addBox(px - 0.45, floorY - 0.5, z - half - 0.9, px + 0.45, roofY + 1.0, z - half + 0.3, 'brick');
+      addBox(px - 0.45, floorY - 0.5, z + half - 0.3, px + 0.45, roofY + 1.0, z + half + 0.9, 'brick');
+      addBox(px - 0.45, roofY, z - half - 0.9, px + 0.45, roofY + 1.0, z + half + 0.9, 'brick');
+    }
+    for (let x = x0 + 9; x < x1 - 4; x += 11) { // ribs + lights (visual only)
+      deco(x - 0.25, floorY, z - half, x + 0.25, roofY, z - half + 0.18, 'trim');
+      deco(x - 0.25, floorY, z + half - 0.18, x + 0.25, roofY, z + half, 'trim');
+      deco(x - 0.6, roofY - 0.28, z - 0.35, x + 0.6, roofY - 0.06, z + 0.35, 'yellow');
+    }
+    cbox(2, floorY, z - 2.35, 1.3, 1.3, 1.3, 'crate'); // interior cover, lane stays ~4.5 m wide
+    cbox(36, floorY, z + 2.35, 1.3, 1.3, 1.3, 'crate');
+    sandbags(19, z + 2.45, 0, 3.0, floorY);
+    lootSpots.push([11, floorY + 0.05, z, 'high'], [46, floorY + 0.05, z, 'high']);
+    crateSpots.push([27, floorY, z - 2.3, 1]);
+    footprints.push([x0 - 2, z - 6, x1 + 2, z + 6, 'prop']);
+    // bots treat it like a (stairless) building: clear it, path through the portals
+    interiors.push({ x: (x0 + x1) / 2, z, x0, z0: z - half, x1, z1: z + half, base: floorY, floors: 1, roofAccess: false, stairs: [], kind: 'tunnel' });
+  }
+
   // roadside shacks and cover between POIs
   const overlapsFoot = (x0, z0, x1, z1) => footprints.some((f) => x1 > f[0] && x0 < f[2] && z1 > f[1] && z0 < f[3]);
   let shacks = 0;
-  for (let i = 0; i < 400 && shacks < 16; i++) {
+  for (let i = 0; i < 900 && shacks < 16; i++) { // river/tunnel footprints reject more spots than before
     const x = (rng() - 0.5) * 500, z = (rng() - 0.5) * 500;
     if (height(x, z) < 1.6 || POIS.some((p) => Math.hypot(x - p.x, z - p.z) < p.r + 12)) continue;
     if (nearRoad(x, z, 8) || !nearRoad(x, z, 30) || overlapsFoot(x - 8, z - 8, x + 8, z + 8)) continue;
@@ -776,16 +882,28 @@ export function generateMap(seed = MAP_SEED) {
     }
     return false;
   };
+  // loot tier marker as 4th element: 'hot' downtown (best), 'high' military/
+  // airfield/harbor/radar, 'mid' other districts, 'low' countryside. Older
+  // readers only use [0..2], so this is backward compatible; spawnRandomLoot
+  // already accepts it as its `tier` argument.
+  const TIERS = ['hot', 'high', 'mid', 'low'];
+  const tierOfPoi = (id) => (id === 'downtown' ? 'hot' : ['base', 'airfield', 'harbor', 'radar'].includes(id) ? 'high' : 'mid');
+  const tierAt = (x, z) => {
+    let best = null, bd = Infinity;
+    for (const p of POIS) { const d = Math.hypot(x - p.x, z - p.z); if (d < bd) { bd = d; best = p; } }
+    if (best.id === 'downtown' && bd < best.r + 12) return 'hot';
+    return bd < best.r ? tierOfPoi(best.id) : 'low';
+  };
   const loot = [];
   for (const s of lootSpots) {
     const y = s[3] === 'ground' ? height(s[0], s[2]) + 0.05 : s[1];
-    if (!inSolid(s[0], y, s[2])) loot.push([s[0], y, s[2]]);
+    if (!inSolid(s[0], y, s[2])) loot.push([s[0], y, s[2], TIERS.includes(s[3]) ? s[3] : tierAt(s[0], s[2])]);
   }
   for (const p of POIS) {
     for (let i = 0; i < 7; i++) {
       const a = rng() * Math.PI * 2, r = rng() * p.r * 0.85;
       const s = freeSpot(p.x + Math.cos(a) * r, p.z + Math.sin(a) * r);
-      loot.push([s[0], s[1] + 0.05, s[2]]);
+      loot.push([s[0], s[1] + 0.05, s[2], tierOfPoi(p.id)]);
     }
   }
   const crates = crateSpots.filter((c) => !inSolid(c[0], c[1] + 0.1, c[2])).map((c) => [c[0], c[1], c[2]]);
@@ -796,7 +914,8 @@ export function generateMap(seed = MAP_SEED) {
   }
 
   return {
-    seed, heights, height, boxes, decor, trees, rocks, bushes, roads, pois: POIS,
+    seed, heights, height, boxes, decor, trees, rocks, bushes, roads, pois: POIS, districts: POIS,
+    river: RIVER, bridges: BRIDGES, tunnel: TUNNEL,
     lootSpots: loot, crateSpots: crates, buyStations, contractSpots, gulags, footprints, cars, vehicles, interiors,
   };
 }
