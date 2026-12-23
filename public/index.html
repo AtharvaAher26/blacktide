@@ -59,7 +59,8 @@
     <button id="deploy" class="cta"><span>DEPLOY</span><small id="deploymap">ENTER KESTREL ISLAND</small></button>
     <button id="rejoin" class="hidden">REJOIN YOUR MATCH</button>
     <div id="touchhint">TOUCH&nbsp;·&nbsp;LEFT STICK MOVE (PUSH FAR = SPRINT)&nbsp;·&nbsp;DRAG RIGHT SIDE TO AIM&nbsp;·&nbsp;BUTTONS FIRE / ADS / JUMP</div>
-    <div id="menuerr"></div>
+    <div id="menuerr" role="alert"></div>
+    <div id="onboard" class="hidden"><b>NEW OPERATOR?</b><ol><li>Pick mode + map, press DEPLOY.</li><li>Land, loot a weapon, plate up (4).</li><li>Stay in zone, buy gear, last squad wins.</li><li>Night Ops: weapon light is ON, L toggles.</li></ol><button id="onboardok" type="button">GOT IT</button></div>
   </div>
   <div class="menu-right">
     <div class="card operator-card">
@@ -98,12 +99,12 @@
         <kbd>5–0</kbd><span>Squad quick chat</span><kbd>[ ]</kbd><span>Spectate member</span>
         <kbd>Z / MMB</kbd><span>Ping</span><kbd>M</kbd><span>Tactical map</span>
         <kbd>ENTER</kbd><span>Chat</span><kbd>ESC</kbd><span>Pause</span>
-        <kbd>Y</kbd><span>Talk to NPC</span><kbd></kbd><span></span>
+        <kbd>Y</kbd><span>Talk to NPC</span><kbd>L</kbd><span>Weapon light (Night)</span>
         <kbd>W A S D</kbd><span>Drive a car</span><kbd>SPACE</kbd><span>Handbrake</span>
       </div>
     </div>
   </div>
-  <div class="foot">Original game inspired by modern battle royales. Not affiliated with Activision or Call of Duty.</div>
+  <div class="foot">BLACKTIDE v1.1.0 · Original game, not affiliated with Activision or Call of Duty · No accounts, no analytics, no ads — settings/progression stay in your browser · Assets CC0, see CREDITS</div>
 </div>
 
 <div id="lobby" class="screen hidden">
@@ -221,6 +222,8 @@
     <label>FIELD OF VIEW <input type="range" id="fov" min="60" max="100" step="1" value="72"></label>
     <label class="check"><input type="checkbox" id="colorblind"> Colorblind markers</label>
     <label class="check"><input type="checkbox" id="voice" checked> Announcer voice</label>
+    <label>BRIGHTNESS <input type="range" id="bright" min="0.7" max="1.5" step="0.05" value="1"></label>
+    <label class="check"><input type="checkbox" id="mute"> Mute all audio</label>
     <div class="row"><button id="resume" class="cta">RESUME</button><button id="quit2">LEAVE MATCH</button></div>
     <div class="hint">The match keeps running while you are paused.</div>
   </div>

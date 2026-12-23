@@ -38,11 +38,16 @@ const store = {
   set(v) { try { localStorage.setItem('blacktide', JSON.stringify(v)); } catch { /* storage can be blocked */ } },
 };
 const params = new URLSearchParams(location.search);
-const settings = { name: '', mode: 'solo', diff: 'regular', variant: 'br', mapId: 'kestrel', room: '', quality: 'auto', sens: 1, vol: 0.7, voice: true, fov: 72, colorblind: false, charType: 'male', costume: 0, chute: 0, ...store.get() };
+const settings = { name: '', mode: 'solo', diff: 'regular', variant: 'br', mapId: 'kestrel', room: '', quality: 'auto', sens: 1, vol: 0.7, voice: true, fov: 72, colorblind: false, bright: 1, mute: false, onboarded: false, charType: 'male', costume: 0, chute: 0, ...store.get() };
 for (const k of ['room', 'mode', 'diff', 'quality', 'name', 'variant', 'mapId']) if (params.has(k)) settings[k] = params.get(k);
 if (!MAPS[settings.mapId]) settings.mapId = 'kestrel';
 if (!settings.name) settings.name = 'Operator' + Math.floor(100 + Math.random() * 900);
-const save = () => store.set(settings);
+let saveTimer = 0;
+const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => store.set(settings), 150); };
+const saveNow = () => { clearTimeout(saveTimer); store.set(settings); };
+let lastUiInput = performance.now();
+addEventListener('pointerdown', () => { lastUiInput = performance.now(); }, { passive: true });
+addEventListener('keydown', () => { lastUiInput = performance.now(); });
 
 // ---------- state ----------
 const G = { screen: 'loading', overlay: null, me: null, squad: [], pings: [], dead: false, offset: 0, mvAcc: 0, pendingFall: 0, mapAcc: 0, car: null };
@@ -108,10 +113,11 @@ const GRADE_SHADER = {
       vec4 c = texture2D(tDiffuse, vUv);
       float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
       c.rgb = mix(vec3(lum), c.rgb, 1.08);
+      c.rgb += vec3(0.012, 0.016, 0.024) * (1.0 - smoothstep(0.0, 0.28, lum));
       c.rgb = mix(c.rgb, c.rgb * vec3(1.045, 1.0, 0.93), smoothstep(0.35, 0.95, lum) * 0.5);
       c.rgb = mix(c.rgb, c.rgb * vec3(0.93, 0.98, 1.07), (1.0 - smoothstep(0.0, 0.35, lum)) * 0.45);
       float d = distance(vUv, vec2(0.5));
-      c.rgb *= 1.0 - 0.34 * smoothstep(0.52, 0.98, d);
+      c.rgb *= 1.0 - 0.18 * smoothstep(0.58, 0.98, d);
       gl_FragColor = c;
     }`,
 };
@@ -245,15 +251,18 @@ function schedulePreload() {
   if (preloadStarted || level === 0) return; // weak devices: build on demand
   preloadStarted = true;
   const queue = Object.keys(MAPS).filter((id) => !mapCache.has(id));
-  const step = () => {
-    if (G.screen !== 'menu' || pendingMap) { setTimeout(step, 1500); return; }
+  const step = (deadline) => {
+    // Map builds are synchronous and heavy: only start one in a genuine idle
+    // slot, well after the last click/keypress, so mode switching never waits
+    // behind a preload the user did not ask for.
+    if (G.screen !== 'menu' || pendingMap || performance.now() - lastUiInput < 4000 || (deadline && deadline.timeRemaining() < 20 && !deadline.didTimeout)) { idle(step); return; }
     const id = queue.shift();
     if (!id) return;
-    getMapEntry(id); // one map per idle slot, never during a click
+    getMapEntry(id);
     idle(step);
   };
-  const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1200));
-  idle(step);
+  const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 20000 }) : setTimeout(() => fn(null), 3000));
+  setTimeout(() => idle(step), 3000);
 }
 
 // ---------- networking ----------
@@ -262,8 +271,9 @@ function connect() {
     if (ws && ws.readyState === 1) return resolve();
     const s = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
     ws = s;
-    s.onopen = () => resolve();
-    s.onerror = () => reject(new Error('Cannot reach the game server.'));
+    const timer = setTimeout(() => { try { s.close(); } catch {} reject(new Error('Server is taking too long to wake. Try DEPLOY again.')); }, 20000);
+    s.onopen = () => { clearTimeout(timer); resolve(); };
+    s.onerror = () => { clearTimeout(timer); reject(new Error('Cannot reach the game server.')); };
     s.onclose = (e) => {
       if (ws !== s || G.screen === 'menu') return;
       // mid-match we try to get back in; unless it was us, from another tab, who took over
@@ -377,10 +387,16 @@ async function deploy(fresh = false) {
   flushPendingMap();
   sound.unlock();
   $('menuerr').textContent = '';
+  const btn = $('deploy');
+  const oldLabel = btn.textContent;
+  btn.disabled = true; btn.textContent = 'CONNECTING…';
+  const wakeTimer = setTimeout(() => { btn.textContent = 'WAKING SERVER…'; }, 2500);
+  const restore = () => { clearTimeout(wakeTimer); btn.disabled = false; btn.textContent = oldLabel; };
   settings.name = $('name').value.trim() || settings.name;
   settings.room = $('room').value.trim().toLowerCase();
-  save();
-  try { await connect(); } catch (err) { $('menuerr').textContent = err.message; return; }
+  saveNow();
+  try { await connect(); } catch (err) { restore(); $('menuerr').textContent = err.message; return; }
+  restore();
   send({ t: 'join', name: settings.name, room: settings.room, mode: settings.mode, diff: settings.diff, variant: settings.variant, mapId: settings.mapId, charType: settings.charType, costume: Number(settings.costume) || 0, chute: Number(settings.chute) || 0, fresh });
 }
 
@@ -453,13 +469,15 @@ function bindMenus() {
   const seg = (id, key, after) => {
     const el = $(id);
     const paint = () => el.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(settings[key])));
-    el.addEventListener('click', (e) => {
-      const v = e.target.dataset?.v;
-      if (!v) return;
+    el.addEventListener('pointerdown', (e) => {
+      const btn = e.target.closest?.('button[data-v]');
+      const v = btn?.dataset?.v;
+      if (!v || String(settings[key]) === v) return;
       settings[key] = v;
       save();
-      paint();
-      after?.(v);
+      paint(); // instant feedback first, heavy work next frame
+      try { sound.unlock(); sound.click(2100, 0, 0.12); } catch {}
+      if (after) requestAnimationFrame(() => after(v));
     });
     paint();
   };
@@ -468,9 +486,10 @@ function bindMenus() {
   seg('chute', 'chute', () => drawOperatorPreview());
   drawOperatorPreview();
   seg('mode', 'mode');
-  seg('variant', 'variant');
+  seg('variant', 'variant', (v) => { env?.setNight?.(v === 'night'); mapLoading(true, v === 'night' ? 'NIGHT OPS READY · L = WEAPON LIGHT' : v.toUpperCase() + ' READY'); setTimeout(() => { if (!pendingMap) mapLoading(false); }, 900); });
   seg('mapsel', 'mapId', (v) => setMap(v));
   setMap(settings.mapId);
+  if (settings.variant === 'night') env?.setNight?.(true);
   seg('diff', 'diff');
   seg('quality', 'quality', (v) => applyQuality(v === 'auto' ? autoLevel() : { high: 2, medium: 1, low: 0 }[v] ?? 2));
   $('name').value = settings.name;
@@ -500,10 +519,18 @@ function bindMenus() {
   $('vol').value = settings.vol;
   $('voice').checked = settings.voice;
   $('sens').oninput = (e) => { settings.sens = Number(e.target.value); save(); };
-  $('vol').oninput = (e) => { settings.vol = Number(e.target.value); sound.setVolume(settings.vol); save(); };
+  $('vol').oninput = (e) => { settings.vol = Number(e.target.value); if (!settings.mute) sound.setVolume(settings.vol); save(); };
   $('voice').onchange = (e) => { settings.voice = e.target.checked; sound.voice = settings.voice; save(); };
   $('fov').value = settings.fov; BASE_FOV = settings.fov;
   $('fov').oninput = (e) => { settings.fov = Number(e.target.value); BASE_FOV = settings.fov; save(); };
+  $('bright').value = settings.bright; window.__btBright = settings.bright;
+  $('bright').oninput = (e) => { settings.bright = Number(e.target.value); window.__btBright = settings.bright; env?.refreshLight?.(); save(); };
+  $('mute').checked = settings.mute; sound.setVolume(settings.mute ? 0 : settings.vol);
+  $('mute').onchange = (e) => { settings.mute = e.target.checked; sound.setVolume(settings.mute ? 0 : settings.vol); save(); };
+  if (!settings.onboarded) $('onboard').classList.remove('hidden');
+  $('onboardok').onclick = () => { settings.onboarded = true; saveNow(); $('onboard').classList.add('hidden'); };
+  addEventListener('offline', () => { $('menuerr').textContent = 'You are offline. Reconnect, then DEPLOY.'; });
+  addEventListener('online', () => { $('menuerr').textContent = ''; });
   $('colorblind').checked = settings.colorblind;
   document.body.classList.toggle('colorblind', settings.colorblind);
   $('colorblind').onchange = (e) => { settings.colorblind = e.target.checked; document.body.classList.toggle('colorblind', settings.colorblind); save(); };
@@ -624,7 +651,7 @@ function startGame(m) {
   setScreen('game');
   if (m.resumed) hud.announce('RECONNECTED', 'You are back in the fight');
   else {
-    hud.announce(G.variant === 'arena' ? 'ARENA 4V4' : G.variant === 'tdm' ? 'DOWNTOWN TDM' : G.variant === 'night' ? (MAPS[G.mapId]?.name ?? 'KESTREL ISLAND') + ' — NIGHT' : G.variant === 'fast' ? 'FAST MATCH — 24 OPERATORS' : (MAPS[G.mapId]?.name ?? 'KESTREL ISLAND'), G.variant === 'arena' ? 'First team to 30 kills · respawn rounds' : G.variant === 'tdm' ? 'First team to 50 kills' : 'Press SPACE to jump · M for the map');
+    hud.announce(G.variant === 'arena' ? 'ARENA 4V4' : G.variant === 'tdm' ? 'DOWNTOWN TDM' : G.variant === 'night' ? (MAPS[G.mapId]?.name ?? 'KESTREL ISLAND') + ' — NIGHT' : G.variant === 'fast' ? 'FAST MATCH — 24 OPERATORS' : (MAPS[G.mapId]?.name ?? 'KESTREL ISLAND'), G.variant === 'arena' ? 'First team to 30 kills · respawn rounds' : G.variant === 'tdm' ? 'First team to 50 kills' : G.variant === 'night' ? 'Weapon light ON · L toggles it · M for the map' : 'Press SPACE to jump · M for the map');
     sound.say('Welcome to ' + (MAPS[G.mapId]?.name ?? 'Kestrel Island') + '. Jump when ready.');
     setTimeout(() => hud.announce('TIP', 'Z ping · 5-8 quick chat · ' + (map.pois[1]?.name ?? 'Downtown') + ' has best loot'), 45000);
   }
@@ -1095,6 +1122,7 @@ function handleKeys() {
   if (input.hit('KeyZ') || input.hit('Mouse1')) ping();
   const QC = { Digit5: 'Enemy here!', Digit6: 'Loot here', Digit7: 'Need plates', Digit8: 'Push with me!', Digit9: 'Need cash for buyback', Digit0: 'Regroup on me' };
   for (const [k, text] of Object.entries(QC)) if (input.hit(k)) send({ t: 'chat', text, squad: true });
+  if (input.hit('KeyL')) hud.note(env.toggleFlashlight() ? 'Weapon light ON' : 'Weapon light OFF', 'good');
   if (input.hit('KeyU')) { camera.getWorldDirection(fwd); const p = aimPoint(220, tmp2); send({ t:'order', order: input.down('ShiftLeft') ? 'push' : 'move', p:[r2(p.x),r2(p.y),r2(p.z)] }); }
 
   // interaction, including press-and-hold revives

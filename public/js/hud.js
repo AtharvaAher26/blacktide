@@ -349,8 +349,8 @@ export class HUD {
   }
 
   damageVignette(hp, gas) {
-    const low = hp < 70 ? (1 - hp / 70) * 0.75 : 0;
-    $('dmgfx').style.opacity = Math.min(1, Math.max(low, this.hurtT * 1.1)).toFixed(2);
+    const low = hp < 70 ? (1 - hp / 70) * 0.42 : 0;
+    $('dmgfx').style.opacity = Math.min(1, Math.max(low, this.hurtT * 0.72)).toFixed(2);
     this.set('gasfx', gas ? '1' : '0', 'title');
     $('gasfx').style.opacity = gas ? 1 : 0;
   }

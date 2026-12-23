@@ -68,7 +68,7 @@ kbd { font: inherit; font-size: 10.5px; border: 1px solid rgba(255,255,255,0.28)
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; text-shadow: 0 1px 2px rgba(0,0,0,0.85); }
 #gasfx, #dmgfx { position: absolute; inset: 0; opacity: 0; }
 #gasfx { background: radial-gradient(ellipse at center, rgba(96,190,80,0.12) 30%, rgba(52,120,40,0.6) 100%); transition: opacity 0.4s; }
-#dmgfx { background: radial-gradient(ellipse at center, transparent 45%, rgba(190,10,0,0.75) 100%); }
+#dmgfx { background: radial-gradient(ellipse at center, transparent 58%, rgba(190,10,0,0.48) 100%); }
 #scope { position: absolute; inset: 0; display: none; }
 #scope .ring { position: absolute; left: 50%; top: 50%; width: 86vmin; height: 86vmin; transform: translate(-50%,-50%); border-radius: 50%; box-shadow: 0 0 0 200vmax #000, inset 0 0 40px 12px #000; border: 3px solid #111; }
 #scope .h, #scope .v { position: absolute; background: #0a0a0a; left: 50%; top: 50%; transform: translate(-50%,-50%); }
@@ -145,8 +145,8 @@ kbd { font: inherit; font-size: 10.5px; border: 1px solid rgba(255,255,255,0.28)
 #dmgdir div { position: absolute; left: -45px; top: -150px; width: 90px; height: 18px; transform-origin: 45px 150px;
   background: radial-gradient(ellipse at 50% 100%, rgba(255,40,20,0.95), transparent 70%); }
 #markers { position: absolute; inset: 0; overflow: hidden; }
-.mk { position: absolute; transform: translate(-50%,-100%); text-align: center; font-size: 11px; white-space: nowrap; letter-spacing: 1px; }
-.mk i { display: block; width: 9px; height: 9px; margin: 2px auto 0; transform: rotate(45deg); border: 1px solid #000; }
+.mk { position: absolute; transform: translate(-50%,-100%); text-align: center; font-size: 12px; font-weight: 700; white-space: nowrap; letter-spacing: 1px; text-shadow: 0 1px 3px #000, 0 0 7px rgba(0,0,0,.95); }
+.mk i { display: block; width: 11px; height: 11px; margin: 2px auto 0; transform: rotate(45deg); border: 1.5px solid #fff; box-shadow: 0 0 7px rgba(0,0,0,.9); }
 .dmgnum { position: absolute; font-weight: 700; font-size: 16px; transform: translate(-50%,-50%); }
 
 #prompt { position: absolute; left: 50%; top: 62%; transform: translateX(-50%); font-size: 16px; letter-spacing: 1px; text-align: center; white-space: nowrap; }
@@ -623,3 +623,10 @@ body.bt-touch.bt-driving #hotbar{display:none}
 .operator-card{text-align:center}
 #oppreview{width:220px;height:270px;max-width:100%}
 #oplabel{font-weight:800;letter-spacing:.08em;font-size:13px;color:var(--acc);padding-bottom:6px}
+
+button{touch-action:manipulation;cursor:pointer}button:disabled{opacity:.65;cursor:wait}.seg button,.modecards button{user-select:none;-webkit-tap-highlight-color:transparent}
+
+#onboard{background:rgba(8,14,20,.88);border:1px solid var(--acc);padding:12px 14px;margin-top:10px;font-size:13px;line-height:1.5}
+#onboard ol{margin:6px 0 10px 18px;padding:0}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion: reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}

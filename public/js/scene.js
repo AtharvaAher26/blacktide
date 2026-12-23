@@ -8,7 +8,7 @@ import { buildParkedCars } from './vehicles.js';
 
 export const SUN_DIR = new THREE.Vector3(0.46, 0.55, 0.3).normalize();
 const HORIZON = new THREE.Color(0xa9c4d8);
-const NIGHT_HORIZON = new THREE.Color(0x16263f);
+const NIGHT_HORIZON = new THREE.Color(0x2a4266);
 
 // Night mode: set window.__blacktideNight = true before boot (or any time —
 // createEnvironment's update() watches it and cross-fades), or load ?night=1.
@@ -25,7 +25,7 @@ function skyMaterial(night = 0) {
     uniforms: {
       sunDir: { value: SUN_DIR }, time: { value: 0 },
       horizon: { value: HORIZON.clone().lerp(NIGHT_HORIZON, night) },
-      zenith: { value: new THREE.Color(0x2f66a8).lerp(new THREE.Color(0x060d1e), night) },
+      zenith: { value: new THREE.Color(0x2f66a8).lerp(new THREE.Color(0x10233f), night) },
       gas: { value: 0 }, night: { value: night },
     },
     vertexShader: `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
@@ -118,6 +118,17 @@ export function createEnvironment(scene, renderer, theme = null) {
   const bounce = new THREE.DirectionalLight(0xffd9a8, 0.32);
   bounce.position.set(-SUN_DIR.x * 100, 38, -SUN_DIR.z * 100);
   scene.add(bounce);
+  // Playable night: a soft weapon light follows the camera (toggle L in main).
+  // It is local-only presentation, so it never changes server visibility rules.
+  const flashlight = new THREE.SpotLight(0xffe2b8, 0, 42, 0.46, 0.62, 1.35);
+  flashlight.castShadow = false;
+  const flashTarget = new THREE.Object3D();
+  scene.add(flashlight, flashTarget);
+  flashlight.target = flashTarget;
+  const cameraFill = new THREE.PointLight(0xa9c8ff, 0, 13, 1.7);
+  scene.add(cameraFill);
+  let flashlightOn = true;
+  const lightFwd = new THREE.Vector3();
 
   const normal = waterNormal();
   normal.repeat.set(90, 90);
@@ -145,11 +156,11 @@ export function createEnvironment(scene, renderer, theme = null) {
 
   // day <-> night palettes, lerped by nightF every frame
   const P = {
-    horizon: [HORIZON.clone(), NIGHT_HORIZON], zenith: [new THREE.Color(0x2f66a8), new THREE.Color(0x060d1e)],
+    horizon: [HORIZON.clone(), NIGHT_HORIZON], zenith: [new THREE.Color(0x2f66a8), new THREE.Color(0x10233f)],
     sunCol: [new THREE.Color(0xffe0b0), new THREE.Color(0x93b8ff)],
-    hemiSky: [new THREE.Color(0xbcd6ff), new THREE.Color(0x2c4470)],
-    hemiGround: [new THREE.Color(0x77644c), new THREE.Color(0x10151f)],
-    water: [new THREE.Color(0x14424f), new THREE.Color(0x06121f)],
+    hemiSky: [new THREE.Color(0xbcd6ff), new THREE.Color(0x6f91c4)],
+    hemiGround: [new THREE.Color(0x77644c), new THREE.Color(0x334155)],
+    water: [new THREE.Color(0x14424f), new THREE.Color(0x12334d)],
   };
   let fogBaseDensity = 0.00122;
   const applyTheme = (th) => {
@@ -165,14 +176,14 @@ export function createEnvironment(scene, renderer, theme = null) {
     skyMat.uniforms.horizon.value.lerpColors(P.horizon[0], P.horizon[1], n);
     skyMat.uniforms.zenith.value.lerpColors(P.zenith[0], P.zenith[1], n);
     sun.color.lerpColors(P.sunCol[0], P.sunCol[1], n);
-    sun.intensity = 3.25 + (0.62 - 3.25) * n; // moonlight still casts shadows
+    sun.intensity = 3.25 + (1.35 - 3.25) * n; // bright moonlight, still casts shadows
     hemi.color.lerpColors(P.hemiSky[0], P.hemiSky[1], n);
     hemi.groundColor.lerpColors(P.hemiGround[0], P.hemiGround[1], n);
-    hemi.intensity = 0.62 + (0.34 - 0.62) * n;
-    bounce.intensity = 0.32 * (1 - n) + 0.05 * n;
-    scene.environmentIntensity = 0.5 + (0.16 - 0.5) * n;
+    hemi.intensity = 0.62 + (0.95 - 0.62) * n;
+    bounce.intensity = 0.32 * (1 - n) + 0.24 * n;
+    scene.environmentIntensity = 0.5 + (0.46 - 0.5) * n;
     waterMat.color.lerpColors(P.water[0], P.water[1], n);
-    renderer.toneMappingExposure = 1.1 - 0.15 * n;
+    renderer.toneMappingExposure = (1.1 + 0.18 * n) * (typeof window !== 'undefined' ? (window.__btBright ?? 1) : 1);
   };
   applyNight();
 
@@ -185,6 +196,9 @@ export function createEnvironment(scene, renderer, theme = null) {
     sun,
     hemi,
     get night() { return nightTarget > 0.5; },
+    get flashlight() { return flashlightOn; },
+    toggleFlashlight() { flashlightOn = !flashlightOn; return flashlightOn; },
+    refreshLight() { applyNight(); },
     // env.setNight(true/false): cross-fade + re-bake IBL. Also mirrors the
     // window flag so other code can read window.__blacktideNight.
     setTheme(th) { applyTheme(th); applyNight(); bakeEnv(nightTarget); },
@@ -224,10 +238,17 @@ export function createEnvironment(scene, renderer, theme = null) {
       skyMat.uniforms.time.value = t;
       skyMat.uniforms.gas.value = gas;
       sky.position.copy(camera.position);
+      const fwd = lightFwd;
+      camera.getWorldDirection(fwd);
+      flashlight.position.copy(camera.position).addScaledVector(fwd, 0.25);
+      flashTarget.position.copy(camera.position).addScaledVector(fwd, 24);
+      flashlight.intensity = flashlightOn ? 95 * nightF : 0;
+      cameraFill.position.copy(camera.position).addScaledVector(fwd, 1.2);
+      cameraFill.intensity = 7.5 * nightF;
       fogBase.lerpColors(P.horizon[0], P.horizon[1], nightF);
       // warm the day haze a little toward the sun tint; night stays blue
       scene.fog.color.copy(fogBase).lerp(warmHaze, 0.16 * (1 - nightF)).lerp(gasFog, gas);
-      scene.fog.density = fogBaseDensity + nightF * 0.00062 + gas * 0.016;
+      scene.fog.density = fogBaseDensity + nightF * 0.00018 + gas * 0.016;
       // snap the shadow frustum to texels so edges do not shimmer
       const texel = (shadowSpan * 2) / sun.shadow.mapSize.x * 4;
       const fx = Math.round(focus.x / texel) * texel, fz = Math.round(focus.z / texel) * texel;
@@ -819,7 +840,7 @@ function buildWindows(map) {
   const geo = new THREE.BoxGeometry(1, 1, 1);
   const mat = new THREE.MeshPhysicalMaterial({
     color: 0x9fc8dc, transparent: true, opacity: 0.32, roughness: 0.08, metalness: 0.1,
-    envMapIntensity: 1.6, depthWrite: false, side: THREE.DoubleSide,
+    envMapIntensity: 1.6, emissive: 0xffb45a, emissiveIntensity: 0.22, depthWrite: false, side: THREE.DoubleSide,
   }); mat.userData.own = true;
   const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, wins.length));
   const dummy = new THREE.Object3D();

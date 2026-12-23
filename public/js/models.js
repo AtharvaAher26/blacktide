@@ -23,8 +23,8 @@ function tint(geo, color) {
   return geo;
 }
 
-export const gunMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.35 });
-export const clothMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.02 });
+export const gunMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.35, emissive: 0x101c2b, emissiveIntensity: 0.3 });
+export const clothMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.02, emissive: 0x16283d, emissiveIntensity: 0.36 });
 
 // ---------- guns ----------
 const cache = new Map();

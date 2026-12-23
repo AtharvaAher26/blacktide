@@ -518,7 +518,7 @@ function build(gltf) {
   const gone = [];
   scene.traverse((o) => { if (o.isMesh || (o.parent?.isBone && !o.isBone)) gone.push(o); });
   for (const o of gone) o.removeFromParent();
-  rig.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.04 });
+  rig.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.04, emissive: 0x16283d, emissiveIntensity: 0.34 });
   const mesh = new THREE.SkinnedMesh(rig.geo[0], rig.material);
   mesh.name = 'body';
   holder.add(mesh);

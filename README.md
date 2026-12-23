@@ -43,7 +43,7 @@ For full mouse control, open the game in its own browser tab. Embedded preview f
 | U | Squad leader order | 5-0 | Squad quick chat |
 | G | Frag grenade | V | Melee |
 | Z or middle mouse | Ping | M | Tactical map |
-| Tab / B | Bag inventory | Y | Talk to NPC |
+| Tab / B | Bag inventory | Y | Talk to NPC | L | Weapon light (Night Ops) |
 | Enter | Chat | Esc | Pause |
 
 ## Layout
@@ -55,6 +55,9 @@ For full mouse control, open the game in its own browser tab. Embedded preview f
 | `public/` | Three.js renderer, HUD, input, audio |
 
 Models and sounds are CC0 assets in `public/assets/` (see `public/assets/CREDITS.md`); textures are generated in code. Weapon, pacing and zone numbers are in `shared/config.js`.
+
+## Privacy, credits, QA
+No accounts, analytics or ads; settings/progression stay in your browser (`PRIVACY.md`). Assets are CC0 (`public/assets/CREDITS.md`). Version history: `CHANGELOG.md`. Pre-deploy checks: `QA_CHECKLIST.md`. Health check: `GET /health`.
 
 ## Limits
 

@@ -61,6 +61,7 @@ const server = http.createServer((req, res) => {
   try { url = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400).end(); return; }
   if (url === '/') url = '/index.html';
   if (url === '/favicon.ico') { res.writeHead(204).end(); return; }
+  if (url === '/health') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: true, time: Date.now() })); return; }
   for (const [prefix, dir] of mounts) {
     if (!url.startsWith(prefix)) continue;
     const file = path.join(dir, url.slice(prefix.length));
