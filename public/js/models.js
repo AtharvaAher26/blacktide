@@ -92,7 +92,7 @@ function gunDetails(id, gun) {
     bx(0.04, 0.02, 0.12, 0, sight.y - 0.045, gun.length * 0.15, polymer);
   }
 
-  if (id === 'ar' || id === 'smg') {
+  if (['ar','burst','smg','tacsmg'].includes(id)) {
     // muzzle brake with ports, suppressor-ready collar, flip-up front sight
     cy(0.016, 0.016, 0.055, 0, boreY, mz.z - 0.02, steel);
     for (let i = 0; i < 3; i++) bx(0.036, 0.01, 0.008, 0, boreY + 0.012, mz.z - 0.038 + i * 0.016, dark);
@@ -115,7 +115,7 @@ function gunDetails(id, gun) {
       bx(0.045, 0.012, 0.06, s * 0.055, boreY - 0.195, fore.z - 0.12, dark);
     }
   }
-  if (id === 'shotgun') {
+  if (id === 'shotgun' || id === 'autosg') {
     // ribbed pump, magazine tube, bead sight, shell carrier with red shells on receiver
     for (let i = 0; i < 6; i++) bx(0.052, 0.055, 0.014, 0, boreY - 0.028, fore.z - 0.075 + i * 0.03, 0x5a3d22);
     cy(0.013, 0.013, 0.34, 0, boreY - 0.045, fore.z - 0.02, steel);
@@ -124,7 +124,7 @@ function gunDetails(id, gun) {
     for (let i = 0; i < 4; i++) cy(0.011, 0.011, 0.05, -0.032, boreY - 0.01, 0.02 + i * 0.035, 0xc4392d, 8);
     cy(0.017, 0.019, 0.045, 0, boreY, mz.z - 0.012, dark); // choke
   }
-  if (id === 'sniper') {
+  if (id === 'sniper' || id === 'dmr') {
     // full scope: tube, turrets, objective/ocular bells, tinted lenses, mount rings
     const sy = sight.y + 0.035;
     cy(0.021, 0.021, 0.3, 0, sy, sight.z, dark, 16);
@@ -170,7 +170,8 @@ function gunDetails(id, gun) {
 export function gunParts(id, rarity = 0) {
   const key = id + rarity;
   if (cache.has(key)) return cache.get(key);
-  const gun = rig.guns[id] ?? rig.guns.ar;
+  const baseId = { burst: 'ar', tacsmg: 'smg', dmr: 'sniper', autosg: 'shotgun' }[id] ?? id;
+  const gun = rig.guns[baseId] ?? rig.guns.ar;
   const detail = gunDetails(id, gun);
   const body = mergeGeometries([gun.geo, ...detail, ...(rarity > 0 ? accents(gun, RARITY[rarity].color) : [])]);
   const res = { body, mag: gun.mag, muzzle: gun.muzzle, sight: gun.sight, fore: gun.fore, length: gun.length, rarity };

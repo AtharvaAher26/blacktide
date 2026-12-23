@@ -8,3 +8,7 @@
 - [ ] Settings persist: sensitivity, volume/mute, FOV, brightness, colorblind
 - [ ] Friends join same room code; invite link opens same mode/map
 - [ ] Render live HTTP 200 + /health ok; zip rebuilt from committed tree
+- [ ] Training Range: targets respawn, unlimited reload, burst/DMR/attachments feel right
+- [ ] Weather auto/rain/fog/dust; overlay open cannot fire/move underneath (touch too)
+- [ ] Leave match needs second confirm; pause says still vulnerable
+- [ ] Two browsers same room; disconnect/reconnect keeps same soldier

@@ -4,7 +4,7 @@ import { distToCar } from '../shared/vehicle.js';
 import { eyeHeight } from './match.js';
 import { value, clearLine, seekCover, errand, doErrand, useStreak, readUav, claim, claimedByMate, releaseClaim, buildingKey } from './tactics.js';
 
-const PREF = { pistol: 14, shotgun: 7, smg: 13, ar: 30, lmg: 34, sniper: 75 };
+const PREF = { pistol: 14, shotgun: 7, autosg: 10, smg: 13, tacsmg: 16, ar: 30, burst: 38, lmg: 34, dmr: 60, sniper: 75 };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // the human a bot squadmate sticks with
@@ -54,6 +54,7 @@ export function botHear(match, shooter) {
 }
 
 export function thinkBot(match, a, dt) {
+  if (a.ai?.training) { a.vx = a.vz = 0; a.flags = 0; return; } // range targets hold position
   switch (a.state) {
     case ST.PLANE: {
       // squadmates of a human stay aboard until the human jumps, then follow them down
@@ -138,7 +139,7 @@ function canSee(match, a, t) {
 
 function perceive(match, a) {
   const ai = a.ai;
-  const sniper = a.weapons[a.cur]?.id === 'sniper';
+  const sniper = ['sniper', 'dmr'].includes(a.weapons[a.cur]?.id);
   const range = (sniper ? 130 : 55) + ai.skill * 40;
   // bots loot first: early on they only pick close fights with each other
   const botRange = match.variant === 'arena' || match.variant === 'tdm' ? range : match.time < 300 ? 12 : match.time < 500 ? 24 : match.time < 680 ? 40 : range;
@@ -308,7 +309,7 @@ function decide(match, a) {
         claim(match, a, buildingKey(near), 45);
         // long guns take the roof/top floor as overwatch, others sweep corners
         const wid = a.weapons[a.cur]?.id;
-        const upP = wid === 'sniper' ? 0.7 : wid === 'ar' || wid === 'lmg' ? 0.45 : 0.25;
+        const upP = wid === 'sniper' || wid === 'dmr' ? 0.7 : wid === 'ar' || wid === 'burst' || wid === 'lmg' ? 0.45 : 0.25;
         const up = near.stairs.length && match.rand() < upP;
         const topY = near.base + 0.08 + near.floors * 3.2;
         const idx = a.squad.members.indexOf(a);
@@ -510,7 +511,7 @@ function tryPerch(match, a, t, dist) {
   if (!b.stairs.length || interiorAt(match, t.x, t.z) === b) return false;
   const wid = a.weapons[a.cur]?.id;
   const roofY = b.base + 0.08 + b.floors * 3.2;
-  if (b.roofAccess && (dist > 38 || wid === 'sniper' || wid === 'ar' || wid === 'lmg')) {
+  if (b.roofAccess && (dist > 38 || ['sniper','dmr','ar','burst','lmg'].includes(wid))) {
     let px = clamp(t.x, b.x0 + 1.3, b.x1 - 1.3), pz = clamp(t.z, b.z0 + 1.3, b.z1 - 1.3);
     if (Math.hypot(px - b.x, pz - b.z) < 2) { // target dead ahead: step to that edge
       const fx = (t.x - b.x) / (dist || 1), fz = (t.z - b.z) / (dist || 1);

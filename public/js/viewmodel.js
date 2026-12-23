@@ -19,6 +19,10 @@ const SKIN = {
   smg: { tint: 0xf2e3c8, camo: [0x8a764f, 0x5c4c30], metal: 0.62, rough: 0.46, env: 1.0 },
   ar: { tint: 0xffffff, camo: [0x4a5238, 0x2c3122], metal: 0.7, rough: 0.4, env: 1.15 },
   lmg: { tint: 0xe6e0cc, camo: [0x565038, 0x33301f], metal: 0.66, rough: 0.48, env: 1.0 },
+  autosg: { tint: 0xe8c9a8, camo: [0x4a3a28, 0x2c2118], metal: 0.62, rough: 0.46, env: 1.0 },
+  burst: { tint: 0xe8f0e2, camo: [0x3d4a34, 0x232b1e], metal: 0.7, rough: 0.4, env: 1.15 },
+  tacsmg: { tint: 0xd8dde3, camo: [0x2c3138, 0x171a1e], metal: 0.66, rough: 0.42, env: 1.05 },
+  dmr: { tint: 0xe2e8d8, camo: [0x4c5238, 0x2c301f], metal: 0.72, rough: 0.38, env: 1.2 },
   shotgun: { tint: 0xf5ddc4, camo: [0x6e4a2a, 0x45301c], metal: 0.58, rough: 0.5, env: 0.95 },
   sniper: { tint: 0xdfe8f2, camo: [0x44586a, 0x27333f], metal: 0.74, rough: 0.36, env: 1.3 },
 };
@@ -256,8 +260,8 @@ export class ViewModel {
     rollTo(lower, rig.palm[side], rig.thumb[side], _w.copy(cfg.thumb).normalize().applyQuaternion(_q));
   }
 
-  setWeapon(id, rarity) {
-    const key = id ? `${id}${rarity}:${this.palette}` : null;
+  setWeapon(id, rarity, att = []) {
+    const key = id ? `${id}${rarity}:${this.palette}:${att.join(',')}` : null;
     if (key === this.weapon) return;
     this.weapon = key;
     this.gunGroup.clear();
@@ -274,6 +278,7 @@ export class ViewModel {
     this.gunGroup.add(new THREE.Mesh(p.body, mat));
     this.buildAction(id, p);
     this.buildLens(id, p);
+    this.buildAttachments(att, p);
     this.mag = null;
     if (p.mag) {
       this.mag = new THREE.Mesh(p.mag, mat);
@@ -302,6 +307,27 @@ export class ViewModel {
     this.t.raise = 1;
   }
 
+  // Visible attachment hardware: optic housing, suppressor/compensator,
+  // barrel extension, foregrip and extended magazine cues.
+  buildAttachments(att, p) {
+    if (!att?.length) return;
+    const g = new THREE.Group();
+    const box = (w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), ringMaterial); m.position.set(x, y, z); g.add(m); };
+    const cyl = (r, len, x, y, z) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 14), ringMaterial); m.rotation.x = Math.PI / 2; m.position.set(x, y, z); g.add(m); };
+    const mz = p.muzzle, sight = p.sight, fore = p.fore;
+    if (att.some((a) => ['reddot','holo','scope2','scope','scope4'].includes(a))) {
+      const big = att.includes('scope') || att.includes('scope4');
+      cyl(big ? 0.026 : 0.019, big ? 0.17 : 0.07, 0, sight.y + 0.035, sight.z);
+      box(0.018, 0.035, 0.025, 0, sight.y + 0.005, sight.z);
+    }
+    if (att.includes('suppressor')) cyl(0.024, 0.19, 0, mz.y, mz.z - 0.09);
+    if (att.includes('compensator')) { cyl(0.019, 0.07, 0, mz.y, mz.z - 0.03); box(0.045, 0.01, 0.045, 0, mz.y + 0.018, mz.z - 0.03); }
+    if (att.includes('barrelLong')) cyl(0.011, 0.16, 0, mz.y, mz.z - 0.05);
+    if (att.includes('foregrip') || att.includes('grip')) box(0.026, 0.085, 0.04, 0, mz.y - 0.095, fore.z + 0.01);
+    if (att.includes('magExt')) box(0.034, 0.16, 0.055, 0, -0.13, -0.06);
+    this.gunGroup.add(g);
+  }
+
   // the moving part of the action, laid over the static detail in the gun body:
   // pistol slide, shotgun pump, sniper bolt, or bolt + charging handle on the rest
   buildAction(id, p) {
@@ -319,11 +345,11 @@ export class ViewModel {
       const z0 = mz.z + 0.01, z1 = 0.095;
       box(0.033, 0.042, z1 - z0, 0, mz.y + 0.008, (z0 + z1) / 2);
       for (let i = 0; i < 4; i++) box(0.037, 0.03, 0.006, 0, mz.y + 0.006, 0.045 + i * 0.013);
-    } else if (id === 'shotgun') {
+    } else if (id === 'shotgun' || id === 'autosg') {
       kind = 'pump';
       box(0.058, 0.062, 0.18, 0, mz.y - 0.028, p.fore.z, pumpMaterial);
       for (let i = 0; i < 5; i++) box(0.062, 0.066, 0.012, 0, mz.y - 0.028, p.fore.z - 0.06 + i * 0.03, pumpMaterial);
-    } else if (id === 'sniper') {
+    } else if (id === 'sniper' || id === 'dmr') {
       kind = 'boltHandle';
       g.position.set(0, mz.y, 0.09);
       box(0.05, 0.011, 0.013, 0.038, -0.012, 0);
@@ -338,16 +364,16 @@ export class ViewModel {
     this.gunGroup.add(g);
     // where brass leaves the gun, in gun space
     this.ejectAt = id === 'pistol' ? V(0.02, mz.y + 0.012, 0.02)
-      : id === 'shotgun' ? V(0.032, mz.y - 0.01, 0.03)
-      : id === 'sniper' ? V(0.03, mz.y, 0.06)
+      : id === 'shotgun' || id === 'autosg' ? V(0.032, mz.y - 0.01, 0.03)
+      : id === 'sniper' || id === 'dmr' ? V(0.03, mz.y, 0.06)
       : V(0.034, mz.y + 0.008, sight.z + 0.05);
   }
 
   buildLens(id, p) {
     this.lens = null;
     let r, x = 0, y, z, dot = 0;
-    if (id === 'sniper') { r = 0.0195; y = p.sight.y + 0.035; z = p.sight.z + 0.204; }
-    else if (id === 'ar' || id === 'smg' || id === 'lmg') { r = 0.015; y = p.sight.y + 0.004; z = p.sight.z + 0.055; dot = 1; }
+    if (id === 'sniper' || id === 'dmr') { r = 0.0195; y = p.sight.y + 0.035; z = p.sight.z + 0.204; }
+    else if (['ar','burst','smg','tacsmg','lmg'].includes(id)) { r = 0.015; y = p.sight.y + 0.004; z = p.sight.z + 0.055; dot = 1; }
     else return;
     const g = new THREE.Group();
     const glass = new THREE.Mesh(lensGeo, lensMaterial);
@@ -369,7 +395,7 @@ export class ViewModel {
   ejectShell() {
     if (!this.parts) return;
     const sh = this.shells[this.shellI++ % this.shells.length];
-    const shotgun = this.id === 'shotgun';
+    const shotgun = this.id === 'shotgun' || this.id === 'autosg';
     sh.m.geometry = shotgun ? this.shotShellGeo : this.shellGeo;
     sh.m.material = shotgun ? this.shotShellMat : this.brassMat;
     this.holder.updateMatrixWorld(true);
@@ -422,10 +448,10 @@ export class ViewModel {
     this.flashLight.intensity = 2.4 + strength * 0.9;
     // action cycle: fast for autos, a pump stroke / bolt throw for the slow guns,
     // with the shell leaving when the action actually opens
-    t.cycleDur = this.id === 'shotgun' ? 0.5 : this.id === 'sniper' ? 0.85 : this.id === 'pistol' ? 0.075 : 0.055;
+    t.cycleDur = this.id === 'shotgun' || this.id === 'autosg' ? 0.5 : this.id === 'sniper' || this.id === 'dmr' ? 0.85 : this.id === 'pistol' ? 0.075 : 0.055;
     t.cycle = t.cycleDur;
-    if (this.id === 'shotgun') this.shellDelay = 0.22;
-    else if (this.id === 'sniper') this.shellDelay = 0.34;
+    if (this.id === 'shotgun' || this.id === 'autosg') this.shellDelay = 0.22;
+    else if (this.id === 'sniper' || this.id === 'dmr') this.shellDelay = 0.34;
     else this.ejectShell();
     this.muzzlePuff(strength);
   }

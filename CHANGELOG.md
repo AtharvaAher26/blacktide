@@ -1,4 +1,10 @@
 # Changelog
+## 1.3.0 — 2026-12-23
+- Audit roadmap pass: exact mode capacities/team sizes, full-room rejection, two-client WebSocket + reconnect regression tests.
+- Training Range: solo firing range, 12 respawning targets, unlimited reserve ammo, attachment test loadouts.
+- Weapons: burst rifle, suppressed SMG, DMR and auto shotgun added (10 total); five attachment slots with slot replacement and server/client stat effects; visible attachment hardware; long-range bullet drop in hit testing.
+- Weather: auto/clear/rain/fog/dust with pooled particles and fog; armored convoy dynamic event.
+- UX: real boot progress, reconnect attempt counter, ADS sensitivity, pause-vulnerable warning, two-step leave confirmation, overlay input blocking, career/local leaderboard + weapon mastery, killcam weapon/headshot/distance.
 ## 1.2.0 — 2026-12-23
 - PvP feel overhaul: stronger colour grade (contrast/saturation/split-tone), contrast lighting, head bob, landing dip, slide/vault camera tilt, FOV kick + shake on fire.
 - Gunplay: learnable recoil pattern with burst climb, first-shot accuracy, brighter tracers, bigger impact dust, own-gun crack/action audio layers.

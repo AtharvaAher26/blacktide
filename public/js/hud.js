@@ -1,6 +1,6 @@
 // DOM heads-up display, minimap, compass, tactical map and in-game menus.
 import * as THREE from 'three';
-import { ST, PLAYER, WEAPONS, RARITY, STREAKS, SHOP, LOADOUTS, AMMO_TYPES, PERKS, BAGS, ATTACHMENTS } from '../../shared/config.js';
+import { ST, PLAYER, WEAPONS, RARITY, STREAKS, SHOP, LOADOUTS, AMMO_TYPES, PERKS, BAGS, ATTACHMENTS, weaponStats } from '../../shared/config.js';
 import { HALF, MAPS } from '../../shared/map.js';
 import { shopPrice } from '../../shared/design.js';
 
@@ -110,8 +110,8 @@ export class HUD {
     this.set('streak', me.streaks?.length ? `${T ? 'STREAK ' : '[3] '}${me.streaks.map((s,i)=>`${i===0?'▶':''}${STREAKS[s].toUpperCase()}`).join(' · ')}${me.streaks.length>1 && !T ? ' [Shift+3]' : ''}` : me.streak ? `${T ? 'STREAK ' : '[3] '}${STREAKS[me.streak].toUpperCase()}` : '');
     const cur = me.w[me.cur];
     if (cur) {
-      const def = WEAPONS[cur[0]];
-      this.set('wname', def.name.toUpperCase());
+      const def = weaponStats(cur[0], cur[3] ?? []);
+      this.set('wname', def.name.toUpperCase() + ((cur[3]?.length) ? ` · ${cur[3].map((id) => ATTACHMENTS[id]?.name).filter(Boolean).join(' / ')}` : ''));
       $('wname').style.color = $('wname').style.borderColor = RARITY[cur[1]].color;
       const ammo = $('ammo');
       ammo.firstElementChild.textContent = weapon.ammo;
@@ -129,8 +129,8 @@ export class HUD {
     let slotIdx = 0;
     const slot = (icon, name, sub, color, sel, key) => `<div class="hslot${sel ? ' sel' : ''}" data-slot="${slotIdx++}" style="--rc:${color}"><b>${key}</b><i>${icon}</i><span>${name}</span><em>${sub}</em></div>`;
     const wslot = (i) => { const w = me.w[i]; if (!w) return slot('—', 'EMPTY', '', '#5a646c', me.cur === i, i + 1);
-      const def = WEAPONS[w[0]]; const ammo = i === me.cur ? weapon.ammo : w[2];
-      return slot({ pistol: '🔫', smg: '▬▬', ar: '▬▬▬', lmg: '▬▬▬▬', shotgun: '▬▬', sniper: '◎' }[w[0]] ?? '▬', def.name, `${ammo} / ${me.res[AMMO_TYPES.indexOf(def.ammo)]}`, RARITY[w[1]].color, me.cur === i, i + 1); };
+      const def = weaponStats(w[0], w[3] ?? []); const ammo = i === me.cur ? weapon.ammo : w[2];
+      return slot({ pistol: '🔫', smg: '▬▬', tacsmg: '▬▬', ar: '▬▬▬', burst: '▬▬▬', lmg: '▬▬▬▬', shotgun: '▬▬', autosg: '▬▬', sniper: '◎', dmr: '◎' }[w[0]] ?? '▬', def.name, `${ammo} / ${me.res[AMMO_TYPES.indexOf(def.ammo)]}`, RARITY[w[1]].color, me.cur === i, i + 1); };
     const meds = (me.bag ?? []).filter((s) => s.kind === 'med').reduce((n, s) => n + s.n, 0);
     const html = wslot(0) + wslot(1)
       + slot('▰', 'PLATES', this.touch ? `${me.pl}` : `${me.pl} [4]`, '#4aa9ff', false, '4')

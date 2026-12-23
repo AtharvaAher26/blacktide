@@ -189,6 +189,19 @@ export function createEnvironment(scene, renderer, theme = null) {
 
   let gas = 0;
   let shadowSpan = 55;
+  let weather = 'clear';
+  // Pooled weather particles around the camera: rain streaks or blowing
+  // dust. One Points draw call, recycled in a 70 m box; fog is density-only.
+  const weatherCount = 1400;
+  const weatherPos = new Float32Array(weatherCount * 3);
+  for (let i = 0; i < weatherCount; i++) weatherPos.set([(Math.random() - 0.5) * 70, Math.random() * 34, (Math.random() - 0.5) * 70], i * 3);
+  const weatherGeo = new THREE.BufferGeometry();
+  weatherGeo.setAttribute('position', new THREE.BufferAttribute(weatherPos, 3));
+  const weatherMat = new THREE.PointsMaterial({ color: 0xbdd8ea, size: 0.16, transparent: true, opacity: 0.55, depthWrite: false });
+  const weatherPts = new THREE.Points(weatherGeo, weatherMat);
+  weatherPts.frustumCulled = false;
+  weatherPts.visible = false;
+  scene.add(weatherPts);
   const gasFog = new THREE.Color(0x5f7c3a);
   const warmHaze = new THREE.Color(0xd8c9a8);
   const fogBase = new THREE.Color();
@@ -199,6 +212,15 @@ export function createEnvironment(scene, renderer, theme = null) {
     get flashlight() { return flashlightOn; },
     toggleFlashlight() { flashlightOn = !flashlightOn; return flashlightOn; },
     refreshLight() { applyNight(); },
+    get weather() { return weather; },
+    setWeather(kind) {
+      weather = ['clear', 'rain', 'fog', 'dust'].includes(kind) ? kind : 'clear';
+      weatherPts.visible = weather === 'rain' || weather === 'dust';
+      weatherMat.color.set(weather === 'dust' ? 0xd8b47a : 0xbdd8ea);
+      weatherMat.size = weather === 'dust' ? 0.24 : 0.14;
+      weatherMat.opacity = weather === 'dust' ? 0.34 : 0.58;
+      return weather;
+    },
     // env.setNight(true/false): cross-fade + re-bake IBL. Also mirrors the
     // window flag so other code can read window.__blacktideNight.
     setTheme(th) { applyTheme(th); applyNight(); bakeEnv(nightTarget); },
@@ -248,12 +270,23 @@ export function createEnvironment(scene, renderer, theme = null) {
       fogBase.lerpColors(P.horizon[0], P.horizon[1], nightF);
       // warm the day haze a little toward the sun tint; night stays blue
       scene.fog.color.copy(fogBase).lerp(warmHaze, 0.16 * (1 - nightF)).lerp(gasFog, gas);
-      scene.fog.density = fogBaseDensity + nightF * 0.00018 + gas * 0.016;
+      scene.fog.density = fogBaseDensity + nightF * 0.00018 + gas * 0.016 + (weather === 'fog' ? 0.0042 : weather === 'rain' ? 0.0011 : weather === 'dust' ? 0.0022 : 0);
       // snap the shadow frustum to texels so edges do not shimmer
       const texel = (shadowSpan * 2) / sun.shadow.mapSize.x * 4;
       const fx = Math.round(focus.x / texel) * texel, fz = Math.round(focus.z / texel) * texel;
       sun.target.position.set(fx, focus.y, fz);
       sun.position.set(fx + SUN_DIR.x * 150, focus.y + SUN_DIR.y * 150, fz + SUN_DIR.z * 150);
+      if (weatherPts.visible) {
+        weatherPts.position.set(camera.position.x, camera.position.y - 4, camera.position.z);
+        const arr = weatherGeo.attributes.position.array;
+        const fall = weather === 'rain' ? 34 : 2.2, drift = weather === 'dust' ? 13 : 3;
+        for (let i = 0; i < weatherCount; i++) {
+          arr[i * 3] += drift * dt; arr[i * 3 + 1] -= fall * dt;
+          if (arr[i * 3] > 35) arr[i * 3] -= 70;
+          if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] += 34;
+        }
+        weatherGeo.attributes.position.needsUpdate = true;
+      }
       normal.offset.set((t * 0.012) % 1, (t * 0.009) % 1);
       waterUniforms.time.value = t;
     },

@@ -5,7 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { ST, PLAYER, WEAPONS, AMMO_TYPES, RARITY, STREAKS, ATTACHMENTS, COSTUMES, CHUTES } from '../../shared/config.js';
+import { ST, PLAYER, WEAPONS, AMMO_TYPES, RARITY, STREAKS, ATTACHMENTS, COSTUMES, CHUTES, weaponStats } from '../../shared/config.js';
 import { generateMap, MAPS } from '../../shared/map.js';
 import { World } from '../../shared/physics.js';
 import { buildWorld, createEnvironment } from './scene.js';
@@ -38,7 +38,7 @@ const store = {
   set(v) { try { localStorage.setItem('blacktide', JSON.stringify(v)); } catch { /* storage can be blocked */ } },
 };
 const params = new URLSearchParams(location.search);
-const settings = { name: '', mode: 'solo', diff: 'regular', variant: 'br', mapId: 'kestrel', room: '', quality: 'auto', sens: 1, vol: 0.7, voice: true, fov: 72, colorblind: false, bright: 1, mute: false, onboarded: false, charType: 'male', costume: 0, chute: 0, ...store.get() };
+const settings = { name: '', mode: 'solo', diff: 'regular', variant: 'br', mapId: 'kestrel', room: '', quality: 'auto', weather: 'auto', sens: 1, adsSens: 0.75, vol: 0.7, voice: true, fov: 72, colorblind: false, bright: 1, mute: false, onboarded: false, charType: 'male', costume: 0, chute: 0, ...store.get() };
 for (const k of ['room', 'mode', 'diff', 'quality', 'name', 'variant', 'mapId']) if (params.has(k)) settings[k] = params.get(k);
 if (!MAPS[settings.mapId]) settings.mapId = 'kestrel';
 if (!settings.name) settings.name = 'Operator' + Math.floor(100 + Math.random() * 900);
@@ -51,7 +51,7 @@ addEventListener('keydown', () => { lastUiInput = performance.now(); });
 
 // ---------- state ----------
 const G = { screen: 'loading', overlay: null, me: null, squad: [], pings: [], dead: false, offset: 0, mvAcc: 0, pendingFall: 0, mapAcc: 0, car: null };
-const gun = { key: '', id: null, rarity: 0, cur: 0, ammo: 0, nextShot: 0, reloadUntil: 0, reloadStart: 0, switchUntil: 0, lastShot: -9, bloom: 0, lockCurUntil: 0, noSprintUntil: 0, meleeUntil: 0, kick: 0, kickYaw: 0, shots: 0, fovKick: 0 };
+const gun = { burstLeft: 0, key: '', id: null, rarity: 0, cur: 0, ammo: 0, nextShot: 0, reloadUntil: 0, reloadStart: 0, switchUntil: 0, lastShot: -9, bloom: 0, lockCurUntil: 0, noSprintUntil: 0, meleeUntil: 0, kick: 0, kickYaw: 0, shots: 0, fovKick: 0 };
 
 let renderer, scene, camera, composer, vmPass, map, world, env, built, effects, sound, input, local, hud, entities, cars, vm, selfSoldier;
 let ws = null;
@@ -59,9 +59,15 @@ let level = 2;
 const fwd = new V3(), tmp = new V3(), tmp2 = new V3();
 
 // ---------- boot ----------
+function bootProgress(pct, label) {
+  const bar = $('loadbar'); if (bar) { bar.style.animation = 'none'; bar.style.width = pct + '%'; }
+  const text = $('loadtext'); if (text) text.textContent = `${label} ${pct}%`;
+}
 async function boot() {
+  bootProgress(8, 'Loading operators and vehicles…');
   await new Promise((r) => setTimeout(r, 80));
   await Promise.all([loadRig(), loadCars()]);
+  bootProgress(38, 'Starting renderer…');
   renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -73,9 +79,11 @@ async function boot() {
   camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.08, 1900);
   camera.rotation.order = 'YXZ';
 
+  bootProgress(55, 'Building map…');
   const entry = getMapEntry(settings.mapId);
   map = entry.map; world = entry.world; built = entry.built;
   env = createEnvironment(scene, renderer, map.theme);
+  applyWeather();
   scene.add(built.group);
   effects = new Effects(scene);
   cars = new Cars(scene, map, world, effects);
@@ -89,10 +97,12 @@ async function boot() {
   entities = new Entities(scene, map, world, effects, sound);
   vm = new ViewModel(scene.environment);
 
+  bootProgress(82, 'Preparing HUD and effects…');
   applyQuality(settings.quality === 'auto' ? autoLevel() : { high: 2, medium: 1, low: 0 }[settings.quality] ?? 2);
   addEventListener('resize', resize);
   addEventListener('orientationchange', () => setTimeout(resize, 60));
   window.visualViewport?.addEventListener('resize', resize);
+  bootProgress(96, 'Opening menu…');
   bindMenus();
   setScreen('menu');
   schedulePreload();
@@ -130,6 +140,12 @@ function autoLevel() {
   return cores <= 4 ? 1 : 2;
 }
 
+function chosenWeather() {
+  if (settings.weather && settings.weather !== 'auto') return settings.weather;
+  const day = Math.floor(Date.now() / 86400000);
+  return ['clear', 'rain', 'fog', 'clear', 'dust'][(day + settings.mapId.length) % 5];
+}
+function applyWeather() { env?.setWeather?.(chosenWeather()); }
 function applyQuality(q) {
   level = q;
   const cap = matchMedia('(pointer: coarse)').matches ? [0.75, 1, 1.25][q] : [0.7, 1, 1.6][q];
@@ -309,6 +325,7 @@ async function reconnect() {
   if (G.retrying) return;
   G.retrying = true;
   for (let i = 0; i < 30 && G.lost; i++) {
+    const lt = $('losttext'); if (lt) lt.textContent = `Reconnecting… attempt ${i + 1}/30. A bot is covering your soldier.`;
     await new Promise((done) => setTimeout(done, i ? 2000 : 600));
     if (!G.lost) break;
     try { await connect(); } catch { continue; }
@@ -463,6 +480,16 @@ function drawOperatorPreview() {
   } catch { /* preview is cosmetic; menu must never break */ }
 }
 
+function renderCareer() {
+  const el = $('career'); if (!el) return;
+  try {
+    const st = JSON.parse(localStorage.getItem('blacktide-stats') || '{}');
+    if (!st.matches) return;
+    const mastery = Object.entries(st.mastery ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 3)
+      .map(([id, kills]) => `${WEAPONS[id]?.name ?? id} ${kills}`).join(' · ');
+    el.innerHTML = `<b>Level ${st.level ?? 1}</b> · ${st.xp ?? 0} XP<br>${st.matches} matches · ${st.wins ?? 0} wins · ${st.kills ?? 0} kills · ${st.damage ?? 0} damage${mastery ? `<br>Weapon mastery: ${mastery}` : ''}`;
+  } catch {}
+}
 function bindMenus() {
   const daily = dailyMutator();
   const dailyEl = $('dailyevent');
@@ -492,6 +519,8 @@ function bindMenus() {
   setMap(settings.mapId);
   if (settings.variant === 'night') env?.setNight?.(true);
   seg('diff', 'diff');
+  seg('weather', 'weather', () => applyWeather());
+  renderCareer();
   seg('quality', 'quality', (v) => applyQuality(v === 'auto' ? autoLevel() : { high: 2, medium: 1, low: 0 }[v] ?? 2));
   $('name').value = settings.name;
   $('room').value = settings.room;
@@ -499,7 +528,12 @@ function bindMenus() {
   for (const id of ['name', 'room']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') deploy(); });
   $('deploy').onclick = () => deploy();
   $('rejoin').onclick = () => rejoin();
-  $('giveup').onclick = () => leaveToMenu();
+  const confirmLeave = (btn) => {
+    if (btn.dataset.confirm === '1') { btn.dataset.confirm = ''; btn.textContent = btn.dataset.label; leaveToMenu(); return; }
+    btn.dataset.label = btn.textContent; btn.dataset.confirm = '1'; btn.textContent = 'CONFIRM LEAVE?';
+    setTimeout(() => { if (btn.dataset.confirm === '1') { btn.dataset.confirm = ''; btn.textContent = btn.dataset.label; } }, 3500);
+  };
+  $('giveup').onclick = (e) => confirmLeave(e.currentTarget);
   $('startnow').onclick = () => (G.busy ? deploy(true) : send({ t: 'start' }));
   $('leavelobby').onclick = () => leaveToMenu();
   $('copylink').onclick = () => {
@@ -520,6 +554,8 @@ function bindMenus() {
   $('vol').value = settings.vol;
   $('voice').checked = settings.voice;
   $('sens').oninput = (e) => { settings.sens = Number(e.target.value); save(); };
+  $('adssens').value = settings.adsSens;
+  $('adssens').oninput = (e) => { settings.adsSens = Number(e.target.value); save(); };
   $('vol').oninput = (e) => { settings.vol = Number(e.target.value); if (!settings.mute) sound.setVolume(settings.vol); save(); };
   $('voice').onchange = (e) => { settings.voice = e.target.checked; sound.voice = settings.voice; save(); };
   $('fov').value = settings.fov; BASE_FOV = settings.fov;
@@ -536,8 +572,8 @@ function bindMenus() {
   document.body.classList.toggle('colorblind', settings.colorblind);
   $('colorblind').onchange = (e) => { settings.colorblind = e.target.checked; document.body.classList.toggle('colorblind', settings.colorblind); save(); };
   $('resume').onclick = () => closeOverlay();
-  $('quit1').onclick = () => leaveToMenu();
-  $('quit2').onclick = () => leaveToMenu();
+  $('quit1').onclick = (e) => confirmLeave(e.currentTarget);
+  $('quit2').onclick = (e) => confirmLeave(e.currentTarget);
   $('specnext').onclick = () => nextSpectate();
 
   input.onUnlock = () => {
@@ -563,6 +599,7 @@ function bindMenus() {
 function openOverlay(name) {
   closeOverlay(true);
   G.overlay = name;
+  document.body.classList.add('bt-overlay');
   G.overlayAt = now();
   G.targeting = null;
   if (name !== 'chat') input.unlock();
@@ -590,6 +627,7 @@ function closeOverlay(silent) {
   const open = G.overlay;
   if (!open) return;
   G.overlay = null;
+  document.body.classList.remove('bt-overlay');
   for (const id of ['buymenu', 'loadoutmenu', 'bigmap', 'pause', 'bagmenu', 'npcmenu']) hud.show(id, false);
   if (open === 'chat') {
     $('chatinput').classList.add('hidden');
@@ -621,6 +659,7 @@ function startGame(m) {
   setMap(G.mapId, true);
   window.__blacktideNight = G.variant === 'night';
   env?.setNight?.(window.__blacktideNight);
+  applyWeather();
   G.offset = m.time - now();
   Object.assign(G, { car: null, camIdle: 0, carYaw: 0, carHit: 0, me: null, squad: [], zone: null, contract: null, gul: null, view: null, uav: null, pings: [], dead: false, targeting: null, holding: null, interaction: null, deathPos: null, pendingFall: 0, placement: 0, specIdx: -1, lockHintT: 0 });
   Object.assign(gun, { key: '', id: null, ammo: 0, reloadUntil: 0, lastShot: -9, nextShot: 0, lockCurUntil: 0, kick: 0, kickYaw: 0 });
@@ -645,15 +684,15 @@ function startGame(m) {
   scene.add(selfSoldier.root);
   vm.palette = palette;
   vm.weapon = null;
-  local.reset(...m.plane.from, ST.PLANE);
+  if (m.pos) { local.reset(m.pos[0], m.pos[1], m.pos[2], m.state ?? ST.GROUND); local.yaw = m.yaw ?? 0; local.pitch = 0; }
+  else local.reset(...m.plane.from, ST.PLANE);
   local.seq = 0;
-  local.yaw = Math.atan2(-(m.plane.to[0] - m.plane.from[0]), -(m.plane.to[2] - m.plane.from[2]));
-  local.pitch = -0.32;
+  if (!m.pos) { local.yaw = Math.atan2(-(m.plane.to[0] - m.plane.from[0]), -(m.plane.to[2] - m.plane.from[2])); local.pitch = -0.32; }
   setScreen('game');
   if (m.resumed) hud.announce('RECONNECTED', 'You are back in the fight');
   else {
-    hud.announce(G.variant === 'arena' ? 'ARENA 4V4' : G.variant === 'tdm' ? 'DOWNTOWN TDM' : G.variant === 'night' ? (MAPS[G.mapId]?.name ?? 'KESTREL ISLAND') + ' — NIGHT' : G.variant === 'fast' ? 'FAST MATCH — 24 OPERATORS' : (MAPS[G.mapId]?.name ?? 'KESTREL ISLAND'), G.variant === 'arena' ? 'First team to 30 kills · respawn rounds' : G.variant === 'tdm' ? 'First team to 50 kills' : G.variant === 'night' ? 'Weapon light ON · L toggles it · M for the map' : 'Press SPACE to jump · M for the map');
-    sound.say('Welcome to ' + (MAPS[G.mapId]?.name ?? 'Kestrel Island') + '. Jump when ready.');
+    hud.announce(G.variant === 'training' ? 'TRAINING RANGE' : G.variant === 'arena' ? 'ARENA 4V4' : G.variant === 'tdm' ? 'DOWNTOWN TDM' : G.variant === 'night' ? (MAPS[G.mapId]?.name ?? 'KESTREL ISLAND') + ' — NIGHT' : G.variant === 'fast' ? 'FAST MATCH — 24 OPERATORS' : (MAPS[G.mapId]?.name ?? 'KESTREL ISLAND'), G.variant === 'training' ? '12 respawning targets · unlimited ammo · test recoil, attachments and vehicles' : G.variant === 'arena' ? 'First team to 30 kills · respawn rounds' : G.variant === 'tdm' ? 'First team to 50 kills' : G.variant === 'night' ? 'Weapon light ON · L toggles it · M for the map' : 'Press SPACE to jump · M for the map');
+    sound.say(G.variant === 'training' ? 'Training range. Targets respawn.' : 'Welcome to ' + (MAPS[G.mapId]?.name ?? 'Kestrel Island') + '. Jump when ready.');
     setTimeout(() => hud.announce('TIP', 'Z ping · 5-8 quick chat · ' + (map.pois[1]?.name ?? 'Downtown') + ' has best loot'), 45000);
   }
   input.lock();
@@ -722,7 +761,7 @@ function syncWeapons(me) {
     sound.stopReload();
     gun.bloom = 0;
     gun.switchUntil = t + 0.25;
-    vm.setWeapon(gun.id, gun.rarity);
+    vm.setWeapon(gun.id, gun.rarity, gun.att ?? []);
   } else if (w && me.reload === 0) {
     if (gun.reloadUntil && t - gun.reloadStart > 0.45) { gun.reloadUntil = 0; gun.ammo = w[2]; }
     else if (!gun.reloadUntil && t - gun.lastShot > 0.45) gun.ammo = w[2];
@@ -765,7 +804,7 @@ function onEvent(e) {
       showDeath('CAPTURED', 'Hauled off to the Gulag. Win the 1v1 to redeploy.', false);
       sound.say('You have been sent to the Gulag.');
       break;
-    case 'died': if (e.by) { send({ t: 'spec', id: e.by }); hud.announce('KILLCAM', `Watching ${e.byName ?? 'your killer'} · SPACE for next · V free-cam`); }
+    case 'died': if (e.by) { send({ t: 'spec', id: e.by }); hud.announce('KILLCAM', `${e.byName ?? 'Killer'} · ${WEAPONS[e.weapon]?.name ?? e.weapon ?? 'weapon'}${e.head ? ' · HEADSHOT' : ''}${e.dist ? ` · ${e.dist} m` : ''} · SPACE next · V free-cam`); }
       showDeath(e.gulag ? 'GULAG LOST' : 'ELIMINATED', e.byName ? `by ${e.byName}` : 'by the gas', true);
       break;
     case 'eliminated':
@@ -841,6 +880,9 @@ function onShot(e) {
 }
 
 function onHit(e) {
+  if ((e.kill || e.knock) && e.weapon) {
+    try { const st = JSON.parse(localStorage.getItem('blacktide-stats') || '{}'); st.mastery ??= {}; st.mastery[e.weapon] = (st.mastery[e.weapon] ?? 0) + 1; localStorage.setItem('blacktide-stats', JSON.stringify(st)); } catch {}
+  }
   hud.hitmarker(e.kill || e.knock ? 'kill' : e.head ? 'head' : e.armor ? 'armor' : '');
   sound.hit(e.head, e.kill || e.knock, e.broke);
   const p = entities.position(e.id, new V3());
@@ -957,11 +999,11 @@ function engineSounds() {
 const canAct = () => !G.car && (local.state === ST.GROUND || (local.state === ST.GULAG && (G.gul?.[0] ?? 0) > 3));
 
 function startReload() {
-  const me = G.me, def = WEAPONS[gun.id];
+  const me = G.me, def = weaponStats(gun.id, gun.att ?? []);
   if (!def || gun.reloadUntil || !canAct() || gun.ammo >= def.mag || me.res[AMMO_TYPES.indexOf(def.ammo)] <= 0) return;
   const t = now();
   gun.reloadStart = t;
-  gun.reloadUntil = t + def.reload + 0.04;
+  gun.reloadUntil = t + def.reload * (me.perk === 'quickhands' ? 0.72 : 1) + 0.04;
   send({ t: 'reload' });
   sound.reload(gun.id, def.reload);
 }
@@ -979,7 +1021,7 @@ function switchTo(slot) {
   gun.reloadUntil = 0;
   sound.stopReload();
   gun.switchUntil = now() + 0.35;
-  vm.setWeapon(gun.id, gun.rarity);
+  vm.setWeapon(gun.id, gun.rarity, gun.att ?? []);
   sound.click(1200, 0, 0.3);
 }
 
@@ -1196,7 +1238,7 @@ function handleKeys() {
 
 function updateFire(dt) {
   const me = G.me, t = now();
-  const def = WEAPONS[gun.id];
+  const def = weaponStats(gun.id, gun.att ?? []);
   if (!def) return;
   gun.bloom = Math.max(0, gun.bloom - dt * (def.spread * 1.8 + 1));
   if (gun.reloadUntil && t >= gun.reloadUntil) {
@@ -1214,7 +1256,8 @@ function updateFire(dt) {
     } else if (input.hit('Mouse2')) G.targeting = null;
     return;
   }
-  const trigger = def.auto ? input.down('Mouse0') : input.hit('Mouse0');
+  if (def.burst && input.hit('Mouse0')) gun.burstLeft = def.burst;
+  const trigger = def.auto ? input.down('Mouse0') : def.burst ? gun.burstLeft > 0 : input.hit('Mouse0');
   if (!trigger) return;
   gun.noSprintUntil = t + 0.3;
   if (gun.reloadUntil || t < gun.switchUntil || t < gun.nextShot) return;
@@ -1223,6 +1266,7 @@ function updateFire(dt) {
     startReload();
     return;
   }
+  if (def.burst) gun.burstLeft--;
   shoot(def, t, dt);
 }
 
@@ -1233,7 +1277,7 @@ function shoot(def, t, dt) {
   const ads = local.ads;
   const b = local.body;
   const speed = Math.hypot(b.vx, b.vz);
-  let spread = (ads ? def.adsSpread : def.spread) * (gun.att?.includes('grip') ? 0.72 : 1) * (gun.att?.includes('scope') && ads ? 0.75 : 1);
+  let spread = ads ? def.adsSpread : def.spread;
   spread *= 1 + Math.min(1, speed / 7) * (ads ? 0.35 : 0.7);
   if (!b.onGround) spread = spread * 2 + 1.5;
   if (local.crouch) spread *= 0.62; // drop-shot / crouch accuracy
@@ -1267,7 +1311,7 @@ function shoot(def, t, dt) {
   // rt is the moment in match time that was on screen, so the server can rewind targets to it
   send({ t: 'fire', o: [r2(o.x), r2(o.y), r2(o.z)], d: dirs, rt: r3(G.renderTime ?? t + G.offset - INTERP) });
 
-  const [kickP, kickY] = def.recoil.map((v) => v * (gun.att?.includes('grip') ? 0.7 : 1));
+  const [kickP, kickY] = def.recoil;
   const k = ads ? 0.75 : 1;
   // learnable recoil pattern: climb grows through a burst, horizontal walk
   // follows a fixed sine per weapon so spraying can be pulled against
@@ -1304,8 +1348,8 @@ function updateCamera(dt, t) {
     camera.position.y += (Math.random() - 0.5) * shake * 0.25;
     fov += Math.min(10, Math.abs(c.speed) * 0.45);
   } else if (s === ST.GROUND || s === ST.GULAG || s === ST.DOWNED) {
-    const def = WEAPONS[gun.id];
-    if (local.ads && def) fov = (2 * Math.atan(Math.tan((BASE_FOV * DEG) / 2) / (def.zoom * (gun.att?.includes('scope') ? 1.9 : 1)))) / DEG;
+    const def = weaponStats(gun.id, gun.att ?? []);
+    if (local.ads && def) fov = (2 * Math.atan(Math.tan((BASE_FOV * DEG) / 2) / def.zoom)) / DEG;
     else if (local.tacT > 0) fov += 9; else if (local.sprint || local.slideT > 0) fov += 6;
     G.bobT = (G.bobT ?? 0) + dt * (local.sprint ? 11.5 : 8.5) * (b.onGround && Math.hypot(b.vx, b.vz) > 1.2 && !local.ads ? 1 : 0);
     const bob = Math.sin(G.bobT) * (local.tacT > 0 ? 0.045 : local.sprint ? 0.036 : 0.022);
@@ -1373,7 +1417,7 @@ function updateCamera(dt, t) {
 
 function updateHud(dt, t, inGas, firstPerson) {
   const me = G.me, b = local.body, s = local.state;
-  const def = WEAPONS[gun.id];
+  const def = weaponStats(gun.id, gun.att ?? []);
   const scoped = firstPerson && local.ads && def?.scope && !gun.reloadUntil && camera.fov < 30;
   G.scoped = !!scoped;
   hud.set('scope', scoped ? 'display:block' : 'display:none', 'style');
@@ -1507,7 +1551,7 @@ function gameFrame(dt, t) {
   const lookOk = !G.overlay && !G.dead && (input.locked || input.lockFailed);
   if (lookOk) {
     const zoom = Math.tan((BASE_FOV * DEG) / 2) / Math.tan((Math.min(camera.fov, BASE_FOV) * DEG) / 2);
-    local.look(input.dx, input.dy, settings.sens, zoom);
+    local.look(input.dx, input.dy, settings.sens * (local.ads ? settings.adsSens : 1), zoom);
     if (input.lockFailed && input.edge) local.yaw -= input.edge * dt * 2.2;
   }
   if (!G.overlay) {
@@ -1612,7 +1656,7 @@ function gameFrame(dt, t) {
   const b = local.body;
   vm.update(dt, {
     ads: local.ads, sprint: local.sprint, speed: Math.hypot(b.vx, b.vz), grounded: b.onGround,
-    reload: gun.reloadUntil ? Math.min(1, (t - gun.reloadStart) / (WEAPONS[gun.id]?.reload ?? 1)) : null,
+    reload: gun.reloadUntil ? Math.min(1, (t - gun.reloadStart) / (weaponStats(gun.id, gun.att ?? [])?.reload ?? 1)) : null,
     plating: me.plate > 0, dx: lookOk ? input.dx : 0, dy: lookOk ? input.dy : 0, camera,
   });
   updateHud(dt, t, inGas, firstPerson);

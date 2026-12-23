@@ -16,8 +16,8 @@
 
 <div id="loading">
   <div class="logo">BLACKTIDE</div>
-  <div class="bar"><i></i></div>
-  <div id="loadtext">Building the island…</div>
+  <div class="bar"><i id="loadbar"></i></div>
+  <div id="loadtext">Building the island… 0%</div>
 </div>
 
 <div id="maploading" class="hidden">LOADING…</div>
@@ -44,7 +44,7 @@
       <div class="seg" id="mode"><button data-v="solo">SOLO</button><button data-v="duos">DUOS</button><button data-v="quads">QUADS</button></div>
     </div>
     <div class="field">GAME MODE
-      <div class="seg modecards" id="variant"><button data-v="br"><b>BATTLE ROYALE</b><small>100 · Battle Royale</small></button><button data-v="night"><b>NIGHT OPS</b><small>100 · Low light</small></button><button data-v="fast"><b>FAST DROP</b><small>24 · Quick match</small></button><button data-v="tdm"><b>DOWNTOWN TDM</b><small>32 · Respawn</small></button><button data-v="arena"><b>ARENA 4V4</b><small>8 · First to 30</small></button></div>
+      <div class="seg modecards" id="variant"><button data-v="br"><b>BATTLE ROYALE</b><small>100 · Battle Royale</small></button><button data-v="night"><b>NIGHT OPS</b><small>100 · Low light</small></button><button data-v="fast"><b>FAST DROP</b><small>24 · Quick match</small></button><button data-v="tdm"><b>DOWNTOWN TDM</b><small>32 · Respawn</small></button><button data-v="arena"><b>ARENA 4V4</b><small>8 · First to 30</small></button><button data-v="training"><b>TRAINING RANGE</b><small>Solo · 12 targets · unlimited ammo</small></button></div>
     </div>
     <div class="field">MAP
       <div class="seg modecards" id="mapsel"><button data-v="kestrel"><b>KESTREL ISLAND</b><small>Modern island</small></button><button data-v="frontline"><b>ASHEN FRONT 1944</b><small>WW2 trenches</small></button><button data-v="ironcity"><b>IRON CITY 2032</b><small>Modern war city</small></button><button data-v="duneharbor"><b>DUNE HARBOR</b><small>Desert port</small></button></div>
@@ -53,6 +53,9 @@
       <div class="seg" id="diff"><button data-v="recruit">RECRUIT</button><button data-v="regular">REGULAR</button><button data-v="veteran">VETERAN</button></div>
     </div>
     <label>ROOM CODE <small>same code = same match</small><input id="room" maxlength="16" placeholder="public" autocomplete="off" spellcheck="false"></label>
+    <div class="field">WEATHER
+      <div class="seg" id="weather"><button data-v="auto">AUTO</button><button data-v="clear">CLEAR</button><button data-v="rain">RAIN</button><button data-v="fog">FOG</button><button data-v="dust">DUST</button></div>
+    </div>
     <div class="field">GRAPHICS
       <div class="seg" id="quality"><button data-v="auto">AUTO</button><button data-v="high">HIGH</button><button data-v="medium">MEDIUM</button><button data-v="low">LOW</button></div>
     </div>
@@ -67,6 +70,10 @@
       <h3>YOUR OPERATOR</h3>
       <canvas id="oppreview" width="220" height="270"></canvas>
       <div id="oplabel">Male · Forest Camo · Ember chute</div>
+    </div>
+    <div class="card career-card">
+      <h3>CAREER / LOCAL LEADERBOARD</h3>
+      <div id="career">No matches yet. Your level, wins, kills and weapon mastery stay in this browser.</div>
     </div>
     <div class="card daily-card">
       <h3>DAILY EVENT</h3>
@@ -104,7 +111,7 @@
       </div>
     </div>
   </div>
-  <div class="foot">BLACKTIDE v1.2.0 · Original game, not affiliated with Activision or Call of Duty · No accounts, no analytics, no ads — settings/progression stay in your browser · Assets CC0, see CREDITS</div>
+  <div class="foot">BLACKTIDE v1.3.0 · Original game, not affiliated with Activision or Call of Duty · No accounts, no analytics, no ads — settings/progression stay in your browser · Assets CC0, see CREDITS</div>
 </div>
 
 <div id="lobby" class="screen hidden">
@@ -124,7 +131,7 @@
 
 <div id="lost" class="hidden">
   <h2>CONNECTION LOST</h2>
-  <p>Reconnecting… a bot is covering your soldier.</p>
+  <p id="losttext">Reconnecting… a bot is covering your soldier.</p>
   <button id="giveup">LEAVE MATCH</button>
 </div>
 
@@ -218,6 +225,7 @@
   <div class="panel">
     <h2>PAUSED</h2>
     <label>LOOK SENSITIVITY <input type="range" id="sens" min="0.2" max="3" step="0.05" value="1"></label>
+    <label>ADS SENSITIVITY <input type="range" id="adssens" min="0.2" max="2" step="0.05" value="0.75"></label>
     <label>VOLUME <input type="range" id="vol" min="0" max="1" step="0.05" value="0.7"></label>
     <label>FIELD OF VIEW <input type="range" id="fov" min="60" max="100" step="1" value="72"></label>
     <label class="check"><input type="checkbox" id="colorblind"> Colorblind markers</label>
@@ -225,7 +233,7 @@
     <label>BRIGHTNESS <input type="range" id="bright" min="0.7" max="1.5" step="0.05" value="1"></label>
     <label class="check"><input type="checkbox" id="mute"> Mute all audio</label>
     <div class="row"><button id="resume" class="cta">RESUME</button><button id="quit2">LEAVE MATCH</button></div>
-    <div class="hint">The match keeps running while you are paused.</div>
+    <div class="hint"><b>You are still vulnerable:</b> the match keeps running while you are paused. Settings do not block enemy fire.</div>
   </div>
 </div>
 <script type="module" src="js/main.js"></script>

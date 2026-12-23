@@ -648,3 +648,8 @@ button{touch-action:manipulation;cursor:pointer}button:disabled{opacity:.65;curs
 .modecards button.on,.seg button.on{box-shadow:inset 0 0 0 1px rgba(255,255,255,.25),0 6px 18px rgba(0,0,0,.4)}
 #weapon{text-shadow:0 2px 8px rgba(0,0,0,.85)}
 #ammo b{font-weight:900}
+
+/* audit roadmap: overlays capture input; touch combat controls cannot fire underneath */
+body.bt-overlay #touchui{pointer-events:none!important;opacity:.25}
+.career-card #career{line-height:1.55;color:#d7e3ee}
+#loadbar{transition:width .25s ease}

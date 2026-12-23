@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   ST, FL, PLAYER, RARITY, WEAPONS, AMMO_TYPES, AMMO_MAX, AMMO_PACK, SHOP, LOADOUTS, ZONE_PHASES, ZONE_START_R,
-  MODES, DIFFICULTY, LOBBY_SIZE, SNAP_RATE, VARIANTS, ATTACHMENTS, PERKS, BAGS, BAG_STACK,
+  MODES, DIFFICULTY, LOBBY_SIZE, SNAP_RATE, VARIANTS, ATTACHMENTS, PERKS, BAGS, BAG_STACK, weaponStats, attachToWeapon,
 } from '../shared/config.js';
 import { generateMap, MAPS } from '../shared/map.js';
 import { World, hitActor, stepNade } from '../shared/physics.js';
@@ -97,9 +97,13 @@ export class Hub {
     c.joinInfo = { name: c.name, room, mode, diff, variant, mapId, ...look };
     let target = null;
     const same = (x) => x.room === room && x.variant === variant && x.mapId === mapId && (room !== 'public' || x.mode === mode);
-    for (const x of this.matches) if (same(x) && x.state === 'lobby' && x.clients.size < LOBBY_SIZE) target = x;
+    for (const x of this.matches) if (same(x) && x.state === 'lobby' && x.clients.size < x.size) target = x;
     if (!target && !m.fresh) {
       for (const x of this.matches) if (same(x) && x.state === 'playing' && x.hasActiveHumans()) target = x;
+    }
+    if (!target && room !== 'public' && [...this.matches].some((x) => same(x) && x.state === 'lobby')) {
+      send(c, { t: 'error', msg: `Room ${room.toUpperCase()} is full (${VARIANTS[variant].size} operators). Pick another room code or mode.` });
+      return;
     }
     if (!target) {
       // a frozen match nobody has come back to makes way for a new one
@@ -166,7 +170,7 @@ export class Match {
     this.hub = hub;
     this.room = room;
     this.mode = mode;
-    this.squadSize = MODES[mode];
+    this.squadSize = variant === 'training' ? 1 : MODES[mode];
     this.diffName = diffName;
     this.diff = DIFFICULTY[diffName];
     this.state = 'lobby';
@@ -182,6 +186,7 @@ export class Match {
 
   // ---------- lobby ----------
   addClient(c) {
+    if (this.state === 'lobby' && this.clients.size >= this.size) { send(c, { t: 'error', msg: 'That lobby is full.' }); return; }
     c.match = this;
     c.actor = null;
     c.out = [];
@@ -249,7 +254,7 @@ export class Match {
     this.sendStart(c, true);
     this.teleport(a, a.x, a.y, a.z, a.yaw);
     // replay whatever screen they should be on
-    if (a.state === ST.DEAD) this.toActor(a, { e: 'died', by: a.killedBy?.id ?? null, byName: a.killedBy?.name ?? null });
+    if (a.state === ST.DEAD) this.toActor(a, { e: 'died', by: a.killedBy?.id ?? null, byName: a.killedBy?.name ?? null, weapon: a.killedWith ?? null, head: !!a.killedHead, dist: a.killedDist ?? null });
     else if (a.state === ST.GULAG_WAIT) this.toActor(a, { e: 'captured' });
     else if (a.state === ST.GULAG) {
       const g = a.gulag, foe = g.fighters.find((f) => f !== a);
@@ -297,7 +302,7 @@ export class Match {
     const names = [...BOT_NAMES].sort(() => this.rand() - 0.5);
     let nameI = 0;
     const humans = [...this.clients];
-    const total = Math.max(this.size, humans.length);
+    const total = this.size; // capacity is exact; Hub/addClient enforce it
     const newSquad = () => {
       const s = { id: this.squads.length + 1, members: [], contract: null, uavUntil: 0, placement: 0, kills: 0, human: false };
       this.squads.push(s);
@@ -349,6 +354,30 @@ export class Match {
         a.weapons = [{ id: 'ar', rarity: 2, ammo: WEAPONS.ar.mag, att: ['grip'] }, { id: 'pistol', rarity: 0, ammo: WEAPONS.pistol.mag }];
         a.res = { light: 120, rifle: 240, shell: 0, sniper: 0 }; a.armor = 100; a.plates = 4;
         if (a.ai) a.ai.drop = [10, 5];
+      });
+    }
+    if (this.variant === 'training') {
+      // Firing range downtown: one operator, twelve respawning target
+      // operators at varied ranges/heights, unlimited reserve ammo.
+      this.actors.forEach((a, i) => {
+        a.team = a.bot ? 1 : 0;
+        if (!a.bot) {
+          a.x = -28; a.z = 5; a.y = Math.max(0, this.map.height(a.x, a.z)) + 0.1; a.yaw = -Math.PI / 2;
+          a.weapons = [
+            { id: 'ar', rarity: 3, ammo: 45, att: ['scope', 'compensator', 'barrelLong', 'foregrip', 'magExt'] },
+            { id: 'dmr', rarity: 3, ammo: 12, att: ['scope4', 'suppressor', 'barrelLong', 'grip', 'magFast'] },
+          ];
+          a.cur = 0; a.armor = 150; a.plates = 8; a.cash = 20000;
+          a.res = { light: 300, rifle: 300, shell: 48, sniper: 35 };
+          a.nades = a.stuns = a.smokes = 3; a.knives = 4;
+        } else {
+          const lane = i - 1, dist = [14, 24, 38, 55, 75, 100][lane % 6];
+          a.x = -28 + dist; a.z = -18 + (lane % 4) * 11; a.y = Math.max(0, this.map.height(a.x, a.z)) + 0.1;
+          a.yaw = Math.PI / 2; a.armor = lane % 3 === 0 ? 100 : 0; a.health = 150;
+          a.ai.training = true; a.ai.home = [a.x, a.y, a.z];
+          a.weapons = [{ id: 'pistol', rarity: 0, ammo: 0 }, null];
+        }
+        a.state = ST.GROUND; a.onGround = true; a.flags = 0;
       });
     }
     for (const c of this.clients) if (c.actor) this.sendStart(c);
@@ -415,7 +444,7 @@ export class Match {
     send(c, {
       t: 'start', resume: (a.resume ??= randomUUID()), resumed,
       drops: this.drops.map((d) => [d.id, r2(d.x), r2(d.y), r2(d.z), r2(Math.max(0, d.landAt - this.time)), d.used.has(a.id) ? 1 : 0]),
-      id: a.id, squad: a.squad.id, mode: this.mode, variant: this.variant, mapId: this.mapId, mutator: { id: this.mutator.id, name: this.mutator.name, desc: this.mutator.desc, icon: this.mutator.icon }, plane: this.plane, time: r2(this.time), room: this.room,
+      id: a.id, pos: [r2(a.x), r2(a.y), r2(a.z)], state: a.state, yaw: r3(a.yaw), squad: a.squad.id, mode: this.mode, variant: this.variant, mapId: this.mapId, mutator: { id: this.mutator.id, name: this.mutator.name, desc: this.mutator.desc, icon: this.mutator.icon }, plane: this.plane, time: r2(this.time), room: this.room,
       roster: this.actors.map((x) => [x.id, x.name, x.squad.id, x.palette, x.bot ? 1 : 0, x.charType ?? 'male', x.chute ?? 0]),
       loot: [...this.loot.values()].map(packLoot),
       crates: this.crates.map((cr) => [cr.id, r2(cr.x), r2(cr.y), r2(cr.z), cr.open ? 1 : 0]),
@@ -531,7 +560,7 @@ export class Match {
 
   rollWeapon(boost) {
     const r = this.rand();
-    const id = r < 0.27 ? 'ar' : r < 0.49 ? 'smg' : r < 0.66 ? 'shotgun' : r < 0.78 ? 'lmg' : r < 0.9 ? 'sniper' : 'pistol';
+    const id = r < 0.2 ? 'ar' : r < 0.3 ? 'burst' : r < 0.44 ? 'smg' : r < 0.52 ? 'tacsmg' : r < 0.63 ? 'shotgun' : r < 0.69 ? 'autosg' : r < 0.79 ? 'lmg' : r < 0.88 ? 'dmr' : r < 0.96 ? 'sniper' : 'pistol';
     return { wid: id, rarity: this.rollRarity(boost), ammo: WEAPONS[id].mag };
   }
 
@@ -615,7 +644,7 @@ export class Match {
     else if (s.kind === 'plates') { const cap = a.satchel || a.perk === 'fieldmedic' ? 12 : PLAYER.maxPlates; if (a.plates >= cap) return false; const take = Math.min(s.n, cap - a.plates); a.plates += take; s.n -= take; if (s.n > 0) { this.notify(a, `Moved ${take} plates from bag`, 'good'); return true; } }
     else if (s.kind === 'ammo') { if (a.res[s.sub] >= AMMO_MAX[s.sub]) return false; const take = Math.min(s.n, AMMO_MAX[s.sub] - a.res[s.sub]); a.res[s.sub] += take; s.n -= take; if (s.n > 0) { this.notify(a, `Moved ${take} ${s.sub} ammo from bag`, 'good'); return true; } }
     else if (s.kind === 'equip') { const key = { frag: 'nades', stun: 'stuns', smoke: 'smokes', knife: 'knives' }[s.sub]; const cap = s.sub === 'knife' ? 4 : 3; if (!key || a[key] >= cap) return false; a[key]++; }
-    else if (s.kind === 'att') { const w = a.weapons[a.cur]; if (!w) return false; w.att ??= []; if (w.att.includes(s.sub)) return false; w.att.push(s.sub); }
+    else if (s.kind === 'att') { const w = a.weapons[a.cur]; if (!w) return false; const old = attachToWeapon(w, s.sub); if (old === null) return false; if (old) { s.sub = old; this.notify(a, `${ATTACHMENTS[old].name} returned to bag`, 'good'); return true; } }
     else return false;
     a.bag.splice(i, 1); this.notify(a, 'Used item from bag', 'good'); return true;
   }
@@ -667,7 +696,7 @@ export class Match {
       }
       case 'att': {
         const w = a.weapons[a.cur];
-        if (w) { w.att ??= []; if (!w.att.includes(l.att)) { w.att.push(l.att); label = `${ATTACHMENTS[l.att].name} attached`; break; } }
+        if (w) { const old = attachToWeapon(w, l.att); if (old !== null) { label = `${ATTACHMENTS[l.att].name} attached${old ? ` · ${ATTACHMENTS[old].name} dropped` : ''}`; if (old) this.addLoot({ type: 'att', att: old, x: a.x, y: a.y + 0.05, z: a.z }); break; } }
         if (!this.bagAdd(a, { kind: 'att', sub: l.att, n: 1 })) return false;
         label = `${ATTACHMENTS[l.att].name} in bag`;
         break;
@@ -775,7 +804,7 @@ export class Match {
   }
 
   fireWeapon(a, w, o, dirs, rt) {
-    const def = WEAPONS[w.id];
+    const def = weaponStats(w.id, w.att ?? []);
     w.ammo--;
     a.fireUntil = this.time + 0.12;
     a.plateT = 0;
@@ -784,34 +813,49 @@ export class Match {
     const carHits = new Map();
     const falloff = (d) => { const [r0, r1] = def.range; return d <= r0 ? 1 : d >= r1 ? def.min : 1 - ((d - r0) / (r1 - r0)) * (1 - def.min); };
     const maxR = def.scope ? 700 : def.range[1] * 2.2;
-    for (const d of dirs) {
-      const wall = this.world.raycast(o[0], o[1], o[2], d[0], d[1], d[2], maxR);
-      const pane = this.world.windowHit(o[0], o[1], o[2], d[0], d[1], d[2], wall ? wall.t : maxR);
-      if (pane) this.breakWindow(pane.window, a); // bullet shatters glass and continues
-      let best = wall ? wall.t : maxR, target = null, head = false, car = null;
-      for (const k of this.cars) {
-        const h = a.gulag ? null : rayCar(k, o[0], o[1], o[2], d[0], d[1], d[2], best);
-        if (h !== null && h < best) { best = h; car = k; }
+    for (const d0 of dirs) {
+      // Long-range rounds follow a shallow gravity arc. Collision is tested
+      // in 25 m segments along that arc, so drop affects walls, cars and
+      // operators consistently instead of being a visual-only effect.
+      let best = maxR, target = null, head = false, car = null, end = null;
+      const vel = def.velocity ?? 0, dropK = def.drop ?? 0;
+      for (let s0 = 0; s0 < maxR && !end; s0 += 25) {
+        const segLen = Math.min(25, maxR - s0);
+        const t0 = vel ? s0 / vel : 0;
+        const so = [o[0] + d0[0] * s0, o[1] + d0[1] * s0 - dropK * 4.9 * t0 * t0, o[2] + d0[2] * s0];
+        let d = [d0[0], d0[1] - (vel ? dropK * 9.8 * t0 / vel : 0), d0[2]];
+        const dl = Math.hypot(...d) || 1; d = d.map((v) => v / dl);
+        const wall = this.world.raycast(so[0], so[1], so[2], d[0], d[1], d[2], segLen);
+        const pane = this.world.windowHit(so[0], so[1], so[2], d[0], d[1], d[2], wall ? wall.t : segLen);
+        if (pane) this.breakWindow(pane.window, a);
+        let segBest = wall ? wall.t : segLen, segTarget = null, segHead = false, segCar = null;
+        for (const k of this.cars) {
+          const h = a.gulag ? null : rayCar(k, so[0], so[1], so[2], d[0], d[1], d[2], segBest);
+          if (h !== null && h < segBest) { segBest = h; segCar = k; }
+        }
+        for (const t of this.actors) {
+          if (t.car || !this.hittable(a, t)) continue;
+          const past = this.rewind(t, rt);
+          const px = past ? past[1] : t.x, py = past ? past[2] : t.y, pz = past ? past[3] : t.z;
+          const along = (px - so[0]) * d[0] + (py + 0.9 - so[1]) * d[1] + (pz - so[2]) * d[2];
+          if (along < -1 || along > segBest + 2) continue;
+          const h = hitActor(so[0], so[1], so[2], d[0], d[1], d[2], px, py, pz, t.h, t.state === ST.DOWNED);
+          if (h && h.t < segBest) { segBest = h.t; segTarget = t; segHead = h.head; }
+        }
+        if (wall || segTarget || segCar || s0 + segLen >= maxR) {
+          best = s0 + segBest; target = segTarget; head = segHead; car = segCar;
+          end = [so[0] + d[0] * segBest, so[1] + d[1] * segBest, so[2] + d[2] * segBest];
+        }
       }
-      for (const t of this.actors) {
-        // whoever is inside a car is shielded by it
-        if (t.car || !this.hittable(a, t)) continue;
-        const past = this.rewind(t, rt);
-        const px = past ? past[1] : t.x, py = past ? past[2] : t.y, pz = past ? past[3] : t.z;
-        const along = (px - o[0]) * d[0] + (py + 0.9 - o[1]) * d[1] + (pz - o[2]) * d[2];
-        if (along < -1 || along > best + 2) continue;
-        const h = hitActor(o[0], o[1], o[2], d[0], d[1], d[2], px, py, pz, t.h, t.state === ST.DOWNED);
-        if (h && h.t < best) { best = h.t; target = t; head = h.head; }
-      }
-      ends.push([r2(o[0] + d[0] * best), r2(o[1] + d[1] * best), r2(o[2] + d[2] * best), target ? 1 : car ? 2 : 0]);
+      ends.push([r2(end[0]), r2(end[1]), r2(end[2]), target ? 1 : car ? 2 : 0]);
       if (car && !target) {
         const dmg = def.dmg * RARITY[w.rarity].mult * falloff(best) * CAR_BULLET * (a.bot ? this.diff.dmgScale : 1);
         carHits.set(car, (carHits.get(car) ?? 0) + dmg);
       }
       if (target) {
-        let dmg = def.dmg * RARITY[w.rarity].mult * falloff(best) * (head ? def.head : 1) * (w.att?.includes('suppressor') ? 0.96 : 1);
+        let dmg = def.dmg * RARITY[w.rarity].mult * falloff(best) * (head ? def.head : 1);
         if (a.bot) dmg *= isBot(target) ? (this.variant === 'arena' || this.variant === 'tdm' ? 0.6 : this.time < 430 ? 0.2 : this.time < 700 ? 0.3 : 0.48) : this.diff.dmgScale;
-        const acc = hits.get(target) ?? { dmg: 0, head: false };
+        const acc = hits.get(target) ?? { dmg: 0, head: false, dist: best };
         acc.dmg += dmg;
         acc.head ||= head;
         hits.set(target, acc);
@@ -822,14 +866,14 @@ export class Match {
       const v = c.actor;
       if (c.actor !== a && (!v || Math.hypot(v.x - a.x, v.z - a.z) < 420)) c.out.push(ev);
     }
-    if (!w.att?.includes('suppressor')) botHear(this, a);
+    if (!def.quiet) botHear(this, a);
     for (const end of ends) for (const b of this.barrels ?? []) {
       if (!b.dead && Math.hypot(end[0] - b.x, end[1] - (b.y + 0.5), end[2] - b.z) < 0.8) {
         b.dead = true; this.emit({ e: 'barrel', id: b.id, p: [r2(b.x), r2(b.y + 0.5), r2(b.z)] });
         this.explode(b.x, b.y + 0.5, b.z, 6, 140, a, 'barrel');
       }
     }
-    for (const [t, h] of hits) this.damage(t, h.dmg, a, { weapon: w.id, head: h.head });
+    for (const [t, h] of hits) this.damage(t, h.dmg, a, { weapon: w.id, head: h.head, dist: Math.round(h.dist) });
     for (const [car, dmg] of carHits) {
       if (car.dead) continue;
       this.toActor(a, { e: 'carhit' });
@@ -838,6 +882,7 @@ export class Match {
   }
 
   damage(t, amount, by, info = {}) {
+    if (this.variant === 'training' && !t.bot) return; // range operator is invulnerable
     if (t.state === ST.DEAD || t.state === ST.PLANE || t.state === ST.GULAG_WAIT) return;
     if (by && by !== t && (by.squad === t.squad || ((this.variant === 'tdm' || this.variant === 'arena') && by.team === t.team))) return;
     if (t.state === ST.GULAG && t.gulag.t < 3) return;
@@ -862,13 +907,13 @@ export class Match {
     const dead = t.state === ST.DOWNED && t.downHp <= 0;
     let killed = dead, knocked = false;
     if (down) {
-      const helpers = this.variant !== 'tdm' && this.variant !== 'arena' && t.squad.members.some((m) => m !== t && UP_STATES.has(m.state));
+      const helpers = this.variant !== 'tdm' && this.variant !== 'arena' && this.variant !== 'training' && t.squad.members.some((m) => m !== t && UP_STATES.has(m.state));
       if (t.state !== ST.GULAG && t.state !== ST.FREEFALL && t.state !== ST.CHUTE && (helpers || t.selfRevive)) knocked = true;
       else killed = true;
     }
     if (by && by !== t) {
       by.damage += dealt;
-      this.toActor(by, { e: 'hit', id: t.id, dmg: Math.round(amount), head: !!info.head, armor: armorHit, broke: armorBroke, kill: killed, knock: knocked });
+      this.toActor(by, { e: 'hit', id: t.id, weapon: info.weapon ?? null, dmg: Math.round(amount), head: !!info.head, armor: armorHit, broke: armorBroke, kill: killed, knock: knocked });
     }
     if (!info.gas) this.toActor(t, { e: 'hurt', from: by ? [r2(by.x), r2(by.z)] : null, dmg: Math.round(amount), armor: armorHit, broke: armorBroke });
     if (knocked) this.down(t, by, info);
@@ -901,6 +946,14 @@ export class Match {
 
   kill(t, by, info) {
     if (t.state === ST.DEAD || t.state === ST.GULAG_WAIT) return;
+    if (this.variant === 'training' && t.bot) {
+      const killer = by && by !== t ? by : t.downedBy;
+      if (killer && killer !== t) { killer.kills++; killer.squad.kills++; }
+      this.emit({ e: 'feed', a: killer?.name, ai: killer?.id, b: t.name, bi: t.id, w: info.weapon, head: info.head });
+      this.emit({ e: 'death', id: t.id, p: [r2(t.x), r2(t.y), r2(t.z)] });
+      t.state = ST.DEAD; t.diedAt = this.time; t.health = 0; t.armor = 0; t.flags = 0; t.respawnAt = this.time + 2;
+      return;
+    }
     const killer = by && by !== t ? by : t.downedBy;
     this.emit({ e: 'feed', a: killer?.name, ai: killer?.id, b: t.name, bi: t.id, w: info.weapon, head: info.head, gas: info.gas, gulag: t.state === ST.GULAG });
     if (t.state === ST.GULAG) {
@@ -913,7 +966,7 @@ export class Match {
       killer.squad.kills++;
       if (killer.bot) this.radio(killer, 'kill');
       if (t.squad.id > 0 && t.squad.members.every((m) => m === t || m.state === ST.DEAD)) this.toSquad(killer.squad, { e: 'announce', text: 'SQUAD WIPED', sub: `${killer.name} finished the squad`, voice: 'Enemy squad wiped' });
-      t.killedBy = killer;
+      t.killedBy = killer; t.killedWith = info.weapon ?? null; t.killedHead = !!info.head; t.killedDist = info.dist ?? null;
     }
     if ((this.variant === 'tdm' || this.variant === 'arena') && killer && killer !== t) this.tdmScore[killer.team]++;
     if (this.variant !== 'tdm' && this.variant !== 'arena') this.dropDeathLoot(t);
@@ -933,7 +986,7 @@ export class Match {
       t.gulagAt = this.time + 4;
       this.toActor(t, { e: 'captured' });
     } else if (t.client) {
-      this.toActor(t, { e: 'died', by: killer?.id ?? null, byName: killer?.name ?? null });
+      this.toActor(t, { e: 'died', by: killer?.id ?? null, byName: killer?.name ?? null, weapon: info.weapon ?? null, head: !!info.head, dist: info.dist ?? null });
     }
     this.checkSquad(t.squad);
   }
@@ -1263,8 +1316,8 @@ export class Match {
     if (!this.canAct(a) || a.reloadT > 0) return;
     const w = a.weapons[a.cur];
     if (!w) return;
-    const def = WEAPONS[w.id];
-    if (w.ammo >= def.mag || a.res[def.ammo] <= 0) return;
+    const def = weaponStats(w.id, w.att ?? []);
+    if (w.ammo >= def.mag || (this.variant !== 'training' && a.res[def.ammo] <= 0)) return;
     a.reloadT = def.reload * (a.perk === 'quickhands' ? 0.72 : 1);
     a.plateT = 0;
   }
@@ -1273,10 +1326,10 @@ export class Match {
     a.reloadT = 0;
     const w = a.weapons[a.cur];
     if (!w) return;
-    const def = WEAPONS[w.id];
-    const take = Math.min(def.mag - w.ammo, a.res[def.ammo]);
+    const def = weaponStats(w.id, w.att ?? []);
+    const take = this.variant === 'training' ? def.mag - w.ammo : Math.min(def.mag - w.ammo, a.res[def.ammo]);
     w.ammo += take;
-    a.res[def.ammo] -= take;
+    if (this.variant !== 'training') a.res[def.ammo] -= take;
   }
 
   riding(a) { return !!a.car && a.state === ST.GROUND; }
@@ -1764,6 +1817,18 @@ export class Match {
       }
       if (this.time >= rz.until) { this.redZone = null; this.nextRedAt = this.time + (this.variant === 'fast' ? 90 : 180); }
     }
+    if (this.nextConvoyAt === undefined) this.nextConvoyAt = this.variant === 'fast' ? 180 : 360;
+    if (this.time >= this.nextConvoyAt) {
+      this.nextConvoyAt = this.time + 300;
+      const convoy = this.cars.find((c) => !c.dead && !c.seats.some(Boolean) && c.type === 'truck') ?? this.cars.find((c) => !c.dead && !c.seats.some(Boolean));
+      if (convoy) {
+        convoy.hp = Math.min(1400, convoy.hp + 500); convoy.fuel = 100;
+        this.addLoot({ type: 'w', ...this.rollWeapon(0.35), x: convoy.x + 2, y: convoy.y + 0.1, z: convoy.z });
+        this.addLoot({ type: 'plates', n: 4, x: convoy.x - 2, y: convoy.y + 0.1, z: convoy.z });
+        this.emit({ e: 'announce', text: 'ARMORED CONVOY', sub: 'A reinforced truck and high-tier loot are marked by supply smoke', voice: 'Armored convoy spotted' });
+        this.emit({ e: 'ping', p: [r2(convoy.x), r2(convoy.y + 3), r2(convoy.z)], kind: 'loot', label: 'ARMORED CONVOY', from: 'INTEL' });
+      }
+    }
     if (this.time >= this.nextSupplyAt) {
       this.nextSupplyAt = this.time + (this.variant === 'fast' ? 150 : 240);
       const z = this.zone;
@@ -1944,6 +2009,7 @@ export class Match {
   }
 
   checkEnd() {
+    if (this.variant === 'training') return;
     if (this.variant === 'tdm' || this.variant === 'arena') { const target = this.variant === 'arena' ? 30 : 50; if (Math.max(...this.tdmScore) >= target || this.time > 600) { const winTeam = this.tdmScore[0] >= this.tdmScore[1] ? 0 : 1; this.end(this.squads.find((sq) => sq.members[0]?.team === winTeam) ?? null); } return; }
     if (this.time < 3) return;
     const alive = this.aliveSquads();
@@ -2064,8 +2130,9 @@ export class Match {
     this.pickupAcc += dt;
     if (this.pickupAcc > 0.15) { this.pickupAcc = 0; this.autoPickup(); }
     this.updateProjectiles(dt);
-    if (this.variant !== 'tdm' && this.variant !== 'arena') { this.updateZone(dt); this.updateMatchEvents(dt); }
+    if (!['tdm', 'arena', 'training'].includes(this.variant)) { this.updateZone(dt); this.updateMatchEvents(dt); }
     if (this.variant === 'tdm' || this.variant === 'arena') for (const a of this.actors) if (a.state === ST.DEAD && a.respawnAt && this.time >= a.respawnAt) { a.respawnAt = 0; a.state = ST.GROUND; a.health = PLAYER.maxHealth; a.armor = 100; a.plates = 4; const bx = this.variant === 'arena' ? (a.team ? 48 : -28) : (a.team ? 55 : -35), bz = this.variant === 'arena' ? -8 + ((a.id >> 1) % 4) * 7 : 5 + (a.id % 8) * 4 - 14; this.teleport(a, bx, Math.max(0, this.map.height(bx, bz)) + 0.1, bz); }
+    if (this.variant === 'training') for (const a of this.actors) if (a.bot && a.state === ST.DEAD && a.respawnAt && this.time >= a.respawnAt) { a.respawnAt = 0; a.state = ST.GROUND; a.health = PLAYER.maxHealth; a.armor = (a.id % 3 === 0) ? 100 : 0; const [hx, hy, hz] = a.ai.home; this.teleport(a, hx, hy, hz, Math.PI / 2); }
     for (const a of this.actors) if (a.token && a.state === ST.DEAD && this.time - a.diedAt > 5 && this.variant !== 'tdm' && this.variant !== 'arena') { a.token = false; a.squad.placement = 0; this.redeploy(a, a.squad.members.find((m)=>m.state===ST.GROUND)?.x ?? this.zone.x, a.squad.members.find((m)=>m.state===ST.GROUND)?.z ?? this.zone.z, 120); this.toActor(a,{e:'redeployed'}); this.toSquad(a.squad,{e:'note',text:`${a.name} used Redeploy Token`,kind:'good'}); }
     this.updateGulags(dt);
     this.updateContracts(dt);

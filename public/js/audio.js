@@ -5,7 +5,8 @@ const SAMPLES = [
   'shotgun_1', 'shotgun_2', 'shotgun_far', 'sniper_1', 'sniper_2', 'sniper_far', 'boom_1', 'boom_2', 'boom_far',
   'reload_rifle', 'reload_pistol', 'reload_shell', 'step_grass_1', 'step_grass_2', 'step_gravel', 'step_stone', 'step_wood_1', 'step_wood_2', 'step_wood_3',
 ];
-const GUN_GAIN = { pistol: 0.55, smg: 0.48, ar: 0.62, lmg: 0.66, shotgun: 0.85, sniper: 0.95 };
+const GUN_GAIN = { pistol: 0.55, smg: 0.48, tacsmg: 0.36, ar: 0.62, burst: 0.6, lmg: 0.66, shotgun: 0.85, autosg: 0.78, sniper: 0.95, dmr: 0.82 };
+const GUN_SAMPLE = { burst: 'ar', tacsmg: 'smg', dmr: 'sniper', autosg: 'shotgun' };
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
 // what a footstep lands on: 'floor' (inside or on a building), 'road' or 'grass'
@@ -202,31 +203,32 @@ export class Sound {
   gun(id, pos, opts = {}) {
     const gain = GUN_GAIN[id];
     if (gain === undefined) return;
-    const d = this.distanceTo(pos), range = id === 'sniper' ? 460 : 300; // gunfire carries
+    const sampleId = GUN_SAMPLE[id] ?? id;
+    const d = this.distanceTo(pos), range = id === 'sniper' || id === 'dmr' ? 460 : 300; // gunfire carries
     if (d > 90 && this.playing > 28) return; // plenty of distant fire already
     // close shots use the near microphone, distant ones a recording with its own echo
     const far = Math.max(0, Math.min(1, (d - 28) / 62));
     const out = this._out(pos, gain * (pos ? 1.1 : 0.85), range, 0.8, { echo: (opts.indoor ?? 0) * 0.6 });
     if (!out) return;
-    const take = this.takes[id] && pick(this.takes[id]);
+    const take = this.takes[sampleId] && pick(this.takes[sampleId]);
     if (!take) return this._synthGun(out, id);
     const rate = 0.96 + Math.random() * 0.08;
     if (far < 1) this._play(out, take, { rate, gain: 1 - far * 0.9 });
-    if (far > 0) this._play(out, `${id}_far`, { rate, gain: far });
+    if (far > 0) this._play(out, `${sampleId}_far`, { rate, gain: far });
     // a low thump gives your own weapon weight; heavy guns keep a faint
     // chest-thump at range so distant sniper/shotgun fire still reads
     if (!pos) {
-      this._tone(out, { f0: id === 'sniper' || id === 'shotgun' ? 90 : 150, f1: 40, dur: 0.11, gain: 0.55 });
+      this._tone(out, { f0: id === 'sniper' || id === 'dmr' || id === 'shotgun' || id === 'autosg' ? 90 : 150, f1: 40, dur: 0.11, gain: 0.55 });
       this._noise(out, { dur: 0.03, freq: 7500, type: 'highpass', gain: 0.5 }); // crack
       this._noise(out, { dur: 0.05, freq: 2400, type: 'bandpass', q: 1.6, gain: 0.32, at: 0.045 }); // action cycle
     }
-    else if ((id === 'sniper' || id === 'shotgun') && d > 40) {
+    else if ((id === 'sniper' || id === 'dmr' || id === 'shotgun' || id === 'autosg') && d > 40) {
       this._tone(out, { f0: 85, f1: 38, dur: 0.22, gain: 0.5 / (1 + d / 70), at: 0.02 });
     }
   }
 
   _synthGun(out, id) {
-    const [dur, freq, thump] = { pistol: [0.14, 3400, 190], smg: [0.11, 4200, 170], ar: [0.18, 3000, 140], lmg: [0.2, 2400, 110], shotgun: [0.34, 1800, 95], sniper: [0.6, 2600, 80] }[id];
+    const [dur, freq, thump] = { pistol: [0.14, 3400, 190], smg: [0.11, 4200, 170], tacsmg: [0.1, 3000, 130], ar: [0.18, 3000, 140], burst: [0.16, 3200, 145], lmg: [0.2, 2400, 110], shotgun: [0.34, 1800, 95], autosg: [0.28, 2000, 100], sniper: [0.6, 2600, 80], dmr: [0.42, 2800, 90] }[id] ?? [0.18, 3000, 140];
     this._noise(out, { dur: 0.035, freq: 7000, type: 'highpass', gain: 0.7 });
     this._noise(out, { dur, freq, sweep: 300, gain: 1 });
     this._tone(out, { f0: thump, f1: 40, dur: dur * 0.75, gain: 0.9 });
@@ -323,11 +325,11 @@ export class Sound {
       return;
     }
     const add = (name, at, rate = 1, gain = 1) => this.reloading.push(this._play(out, name, { at, rate, gain }));
-    if (id === 'shotgun') {
+    if (id === 'shotgun' || id === 'autosg') {
       for (let k = 0; k < 4; k++) add('reload_shell', dur * (0.14 + k * 0.15), 1.25, 0.6);
       add('reload_shell', dur * 0.82, 0.9);
     } else if (id === 'pistol') add('reload_pistol', dur * 0.1, Math.min(1.25, 1.35 / (dur * 0.85)));
-    else if (id === 'sniper') { add('reload_rifle', dur * 0.2, 0.85); add('reload_shell', dur * 0.8, 0.8); }
+    else if (id === 'sniper' || id === 'dmr') { add('reload_rifle', dur * 0.2, 0.85); add('reload_shell', dur * 0.8, 0.8); }
     else if (id === 'lmg') { add('reload_rifle', dur * 0.08, 0.75); add('reload_rifle', dur * 0.55, 0.7); add('reload_shell', dur * 0.88, 0.75); }
     else add('reload_rifle', dur * 0.15, Math.max(0.75, Math.min(1.3, 1.15 / (dur * 0.7))));
   }

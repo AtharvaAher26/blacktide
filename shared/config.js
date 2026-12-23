@@ -4,14 +4,57 @@ export const TICK_RATE = 30;
 export const SNAP_RATE = 20;
 export const LOBBY_SIZE = 100; // total match capacity: human players + bots filling empty slots
 export const MODES = { solo: 1, duos: 2, quads: 4 };
-export const VARIANTS = { br: { size: 100 }, night: { size: 100 }, fast: { size: 24 }, tdm: { size: 32 }, arena: { size: 8 } };
+export const VARIANTS = { br: { size: 100 }, night: { size: 100 }, fast: { size: 24 }, tdm: { size: 32 }, arena: { size: 8 }, training: { size: 13 } };
 export const BAGS = [null, { name: 'Scout Bag', cap: 8 }, { name: 'Raider Bag', cap: 14 }, { name: 'Titan Bag', cap: 20 }];
 export const BAG_STACK = { plates: 5, med: 3, ammo: 300, equip: 3, att: 1 };
+// Five attachment slots. Every attachment changes real handling/stats on
+// both client (feel/HUD) and server (damage, ammo, reload validation).
 export const ATTACHMENTS = {
-  scope: { name: '3x Scope', zoom: 1.9, spread: 0.75 },
-  grip: { name: 'Angled Grip', spread: 0.72, recoil: 0.7 },
-  suppressor: { name: 'Suppressor', quiet: true, dmg: 0.96 },
+  reddot: { name: 'Red Dot Sight', slot: 'optic', zoom: 1.12, adsSpread: 0.82 },
+  holo: { name: 'Holo Sight', slot: 'optic', zoom: 1.25, adsSpread: 0.76 },
+  scope2: { name: '2x Scope', slot: 'optic', zoom: 1.45, adsSpread: 0.68 },
+  scope: { name: '3x Scope', slot: 'optic', zoom: 1.9, adsSpread: 0.62 },
+  scope4: { name: '4x Scope', slot: 'optic', zoom: 2.35, adsSpread: 0.55, move: 0.985 },
+  suppressor: { name: 'Suppressor', slot: 'muzzle', quiet: true, dmg: 0.96, range: 0.94 },
+  compensator: { name: 'Compensator', slot: 'muzzle', recoil: 0.72, spread: 1.08 },
+  barrelLong: { name: 'Extended Barrel', slot: 'barrel', dmg: 1.04, range: 1.18, move: 0.975 },
+  barrelShort: { name: 'Short Barrel', slot: 'barrel', range: 0.88, spread: 0.9, move: 1.025 },
+  grip: { name: 'Angled Grip', slot: 'underbarrel', spread: 0.78, recoil: 0.78 },
+  foregrip: { name: 'Vertical Foregrip', slot: 'underbarrel', spread: 0.88, recoil: 0.62, move: 0.99 },
+  magExt: { name: 'Extended Magazine', slot: 'magazine', mag: 1.5, reload: 1.12, move: 0.99 },
+  magFast: { name: 'Fast Magazine', slot: 'magazine', reload: 0.68 },
 };
+export const ATTACHMENT_IDS = Object.keys(ATTACHMENTS);
+// One attachment per slot; attaching a new one replaces the old in that slot.
+export function attachToWeapon(w, attId) {
+  const att = ATTACHMENTS[attId];
+  if (!w || !att) return null;
+  w.att ??= [];
+  const old = w.att.find((id) => ATTACHMENTS[id]?.slot === att.slot);
+  if (old === attId) return null;
+  w.att = w.att.filter((id) => ATTACHMENTS[id]?.slot !== att.slot);
+  w.att.push(attId);
+  return old ?? '';
+}
+export function weaponStats(id, att = []) {
+  const base = WEAPONS[id];
+  if (!base) return null;
+  const out = { ...base, recoil: [...base.recoil], range: [...base.range], att: [...att] };
+  for (const id2 of att) {
+    const a = ATTACHMENTS[id2]; if (!a) continue;
+    if (a.dmg) out.dmg *= a.dmg;
+    if (a.spread) { out.spread *= a.spread; out.adsSpread *= a.spread; }
+    if (a.adsSpread) out.adsSpread *= a.adsSpread;
+    if (a.recoil) out.recoil = out.recoil.map((v) => v * a.recoil);
+    if (a.range) out.range = out.range.map((v) => v * a.range);
+    if (a.zoom) out.zoom *= a.zoom;
+    if (a.move) out.move *= a.move;
+    if (a.reload) out.reload *= a.reload;
+    if (a.mag) out.mag = Math.max(1, Math.round(out.mag * a.mag));
+    if (a.quiet) out.quiet = true;
+  }
+  return out;
+}
 
 export const CHAR_TYPES = ['male', 'female', 'other'];
 export const COSTUMES = ['Forest Camo', 'Desert Tan', 'Urban Grey', 'Ashen Ops'];
@@ -46,10 +89,14 @@ export const RARITY = [
 export const WEAPONS = {
   pistol: { name: 'P9 Sidearm', cls: 'PISTOL', dmg: 32, head: 1.5, rpm: 380, mag: 15, reload: 1.3, auto: false, pellets: 1, spread: 1.6, adsSpread: 0.3, recoil: [1.1, 0.35], range: [18, 45], min: 0.6, ammo: 'light', zoom: 1.2, move: 1.0 },
   smg: { name: 'Vector-K', cls: 'SMG', dmg: 24, head: 1.4, rpm: 850, mag: 32, reload: 1.7, auto: true, pellets: 1, spread: 2.4, adsSpread: 0.8, recoil: [0.5, 0.35], range: [15, 40], min: 0.55, ammo: 'light', zoom: 1.3, move: 1.03 },
-  ar: { name: 'M7 Ranger', cls: 'ASSAULT RIFLE', dmg: 30, head: 1.5, rpm: 660, mag: 30, reload: 2.1, auto: true, pellets: 1, spread: 3.0, adsSpread: 0.3, recoil: [0.62, 0.28], range: [40, 100], min: 0.7, ammo: 'rifle', zoom: 1.6, move: 0.98 },
-  lmg: { name: 'Bastion 75', cls: 'LMG', dmg: 31, head: 1.4, rpm: 570, mag: 75, reload: 4.4, auto: true, pellets: 1, spread: 4.5, adsSpread: 0.55, recoil: [0.7, 0.42], range: [50, 110], min: 0.75, ammo: 'rifle', zoom: 1.6, move: 0.9 },
+  ar: { name: 'M7 Ranger', cls: 'ASSAULT RIFLE', dmg: 30, head: 1.5, rpm: 660, mag: 30, reload: 2.1, auto: true, pellets: 1, spread: 3.0, adsSpread: 0.3, recoil: [0.62, 0.28], range: [40, 100], min: 0.7, ammo: 'rifle', zoom: 1.6, move: 0.98, velocity: 620, drop: 0.4 },
+  lmg: { name: 'Bastion 75', cls: 'LMG', dmg: 31, head: 1.4, rpm: 570, mag: 75, reload: 4.4, auto: true, pellets: 1, spread: 4.5, adsSpread: 0.55, recoil: [0.7, 0.42], range: [50, 110], min: 0.75, ammo: 'rifle', zoom: 1.6, move: 0.9, velocity: 600, drop: 0.4 },
   shotgun: { name: 'Breacher-12', cls: 'SHOTGUN', dmg: 24, head: 1.25, rpm: 80, mag: 7, reload: 2.8, auto: false, pellets: 9, spread: 4.6, adsSpread: 3.2, recoil: [3.2, 0.9], range: [8, 24], min: 0.25, ammo: 'shell', zoom: 1.2, move: 0.98 },
-  sniper: { name: 'Longbow .338', cls: 'SNIPER', dmg: 135, head: 2.3, rpm: 40, mag: 5, reload: 3.1, auto: false, pellets: 1, spread: 7.0, adsSpread: 0.0, recoil: [4.0, 0.8], range: [180, 450], min: 0.85, ammo: 'sniper', zoom: 4.5, move: 0.92, scope: true },
+  sniper: { name: 'Longbow .338', cls: 'SNIPER', dmg: 135, head: 2.3, rpm: 40, mag: 5, reload: 3.1, auto: false, pellets: 1, spread: 7.0, adsSpread: 0.0, recoil: [4.0, 0.8], range: [180, 450], min: 0.85, ammo: 'sniper', zoom: 4.5, move: 0.92, scope: true, velocity: 720, drop: 1 },
+  burst: { name: 'Kite-3 Burst Rifle', cls: 'ASSAULT RIFLE', dmg: 27, head: 1.55, rpm: 780, mag: 30, reload: 2.0, auto: false, burst: 3, pellets: 1, spread: 2.5, adsSpread: 0.22, recoil: [0.5, 0.2], range: [45, 110], min: 0.68, ammo: 'rifle', zoom: 1.7, move: 0.99, velocity: 650, drop: 0.45 },
+  tacsmg: { name: 'Wasp Suppressed SMG', cls: 'SMG', dmg: 21, head: 1.4, rpm: 720, mag: 36, reload: 1.9, auto: true, pellets: 1, spread: 2.0, adsSpread: 0.65, recoil: [0.42, 0.28], range: [18, 45], min: 0.58, ammo: 'light', zoom: 1.35, move: 1.04, quiet: true, velocity: 420, drop: 0.25 },
+  dmr: { name: 'Harrier DMR', cls: 'MARKSMAN', dmg: 62, head: 2.0, rpm: 210, mag: 12, reload: 2.5, auto: false, pellets: 1, spread: 4.8, adsSpread: 0.05, recoil: [1.7, 0.45], range: [90, 260], min: 0.78, ammo: 'sniper', zoom: 3.2, move: 0.95, scope: true, velocity: 680, drop: 0.8 },
+  autosg: { name: 'Mauler Auto Shotgun', cls: 'SHOTGUN', dmg: 15, head: 1.2, rpm: 210, mag: 10, reload: 3.2, auto: true, pellets: 8, spread: 5.2, adsSpread: 3.8, recoil: [1.8, 0.7], range: [7, 20], min: 0.22, ammo: 'shell', zoom: 1.15, move: 0.96 },
 };
 export const WEAPON_IDS = Object.keys(WEAPONS);
 export const AMMO_TYPES = ['light', 'rifle', 'shell', 'sniper'];
