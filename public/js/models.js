@@ -340,7 +340,18 @@ export class Soldier {
       cap.scale(1, 0.82, 1.08); cap.translate(0, 0.045, -0.01);
       parts.push(cap);
     }
-    for (const g of parts) { const m = new THREE.Mesh(g, mat); m.castShadow = true; head.add(m); }
+    for (const g of parts) {
+      const m = new THREE.Mesh(g, mat);
+      m.castShadow = true;
+      m.name = 'hair';
+      // Hair geometry is authored in metres, but the Head bone lives under a
+      // 100x armature with a 0.66 head scale: unscaled, a 0.17 m mohawk fin
+      // rendered ~11 m tall (the giant purple slab / black spheres / ponytail
+      // "legs" over the city). Counter-scale so world size = authored size.
+      const ws = head.getWorldScale(new V3()).x || 1;
+      m.scale.setScalar(clamp(rig.scale / ws, 0.001, 1));
+      head.add(m);
+    }
   }
 
   setWeapon(id) {

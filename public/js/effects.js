@@ -88,8 +88,8 @@ export class Effects {
     this.dust = new Particles(scene, 2600, false);
     this.shake = 0;
 
-    const tracerGeo = new THREE.BoxGeometry(0.028, 0.028, 1);
-    const tracerMat = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+    const tracerGeo = new THREE.BoxGeometry(0.04, 0.04, 1);
+    const tracerMat = new THREE.MeshBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: 0.98, blending: THREE.AdditiveBlending, depthWrite: false });
     this.tracers = Array.from({ length: 90 }, () => {
       const m = new THREE.Mesh(tracerGeo, tracerMat);
       m.visible = false;
@@ -235,8 +235,8 @@ export class Effects {
   impact(p, n, mat) {
     const metal = /metal|corrugated|cont_|paint|dark|yellow|rust|^car$/.test(mat);
     const col = mat === 'ground' ? [0.3, 0.23, 0.14] : /wood|crate|barn|floor|log|trunk/.test(mat) ? [0.32, 0.2, 0.1] : /brick|rooftile/.test(mat) ? [0.42, 0.18, 0.12] : [0.5, 0.49, 0.46];
-    for (let i = 0; i < 7; i++) {
-      this.dust.emit({ x: p.x, y: p.y, z: p.z, vx: n.x * (1 + Math.random() * 2) + rand(1.6), vy: n.y * (1 + Math.random() * 2) + rand(1.4) + 0.5, vz: n.z * (1 + Math.random() * 2) + rand(1.6), t: 0, life: 0.45 + Math.random() * 0.5, s0: 0.07, s1: 0.42, r: col[0], gr: col[1], b: col[2], a: 0.75, g: 3, drag: 2.2 });
+    for (let i = 0; i < 11; i++) {
+      this.dust.emit({ x: p.x, y: p.y, z: p.z, vx: n.x * (1 + Math.random() * 2.6) + rand(1.6), vy: n.y * (1 + Math.random() * 2) + rand(1.4) + 0.5, vz: n.z * (1 + Math.random() * 2) + rand(1.6), t: 0, life: 0.45 + Math.random() * 0.5, s0: 0.07, s1: 0.42, r: col[0], gr: col[1], b: col[2], a: 0.75, g: 3, drag: 2.2 });
     }
     const sparks = metal ? 8 : 2;
     for (let i = 0; i < sparks; i++) {

@@ -51,7 +51,7 @@ addEventListener('keydown', () => { lastUiInput = performance.now(); });
 
 // ---------- state ----------
 const G = { screen: 'loading', overlay: null, me: null, squad: [], pings: [], dead: false, offset: 0, mvAcc: 0, pendingFall: 0, mapAcc: 0, car: null };
-const gun = { key: '', id: null, rarity: 0, cur: 0, ammo: 0, nextShot: 0, reloadUntil: 0, reloadStart: 0, switchUntil: 0, lastShot: -9, bloom: 0, lockCurUntil: 0, noSprintUntil: 0, meleeUntil: 0, kick: 0, kickYaw: 0 };
+const gun = { key: '', id: null, rarity: 0, cur: 0, ammo: 0, nextShot: 0, reloadUntil: 0, reloadStart: 0, switchUntil: 0, lastShot: -9, bloom: 0, lockCurUntil: 0, noSprintUntil: 0, meleeUntil: 0, kick: 0, kickYaw: 0, shots: 0, fovKick: 0 };
 
 let renderer, scene, camera, composer, vmPass, map, world, env, built, effects, sound, input, local, hud, entities, cars, vm, selfSoldier;
 let ws = null;
@@ -112,10 +112,11 @@ const GRADE_SHADER = {
     void main(){
       vec4 c = texture2D(tDiffuse, vUv);
       float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-      c.rgb = mix(vec3(lum), c.rgb, 1.08);
-      c.rgb += vec3(0.012, 0.016, 0.024) * (1.0 - smoothstep(0.0, 0.28, lum));
-      c.rgb = mix(c.rgb, c.rgb * vec3(1.045, 1.0, 0.93), smoothstep(0.35, 0.95, lum) * 0.5);
-      c.rgb = mix(c.rgb, c.rgb * vec3(0.93, 0.98, 1.07), (1.0 - smoothstep(0.0, 0.35, lum)) * 0.45);
+      c.rgb = mix(vec3(lum), c.rgb, 1.22); // saturation
+      c.rgb = (c.rgb - 0.42) * 1.14 + 0.42; // contrast S-curve pivot
+      c.rgb += vec3(0.004, 0.014, 0.026) * (1.0 - smoothstep(0.0, 0.28, lum)); // teal shadows
+      c.rgb = mix(c.rgb, c.rgb * vec3(1.07, 1.0, 0.90), smoothstep(0.35, 0.95, lum) * 0.55); // warm highlights
+      c.rgb = mix(c.rgb, c.rgb * vec3(0.90, 0.98, 1.10), (1.0 - smoothstep(0.0, 0.35, lum)) * 0.5);
       float d = distance(vUv, vec2(0.5));
       c.rgb *= 1.0 - 0.18 * smoothstep(0.58, 0.98, d);
       gl_FragColor = c;
@@ -1055,6 +1056,8 @@ function findInteraction() {
   for (const [zx, zy, zz, tx, ty, tz] of (map.ziplines ?? [])) {
     if (Math.hypot(b.x - zx, b.z - zz) < 3 && Math.abs(b.y - zy) < 4) return { type: 'zipline', to: [tx, ty, tz], label: 'Ride zipline' };
   }
+  const wv = local.windowVault();
+  if (wv) return { type: 'window', vault: wv, label: wv.broken ? 'Vault through window' : 'Break window glass' };
   camera.getWorldDirection(fwd);
   let best = null, score = -1e9;
   for (const l of entities.loot.values()) {
@@ -1078,6 +1081,9 @@ function interact(it) {
     const id = it.type === 'self' ? G.myId : it.id;
     G.holding = { type: it.type, id, start: now() };
     send({ t: 'revive', id, on: true });
+  } else if (it.type === 'window') {
+    if (it.vault.broken) local.startWindowVault(it.vault);
+    else { send({ t: 'melee' }); vm.melee(); gun.meleeUntil = now() + 0.7; }
   } else if (it.type === 'zipline') { G.zip = { from: [local.body.x, local.body.y, local.body.z], to: it.to, t: 0 }; }
   else if (it.type === 'finisher') send({ t:'finisher', id:it.id });
   else if (it.type === 'buy') openOverlay('buy');
@@ -1234,6 +1240,7 @@ function shoot(def, t, dt) {
   if (local.slideT > 0) spread *= 0.8;
   if (Math.abs(local.lean) > 0.3) spread *= 0.85;
   spread += gun.bloom * (ads ? 0.25 : 1);
+  if (t - gun.lastShot > 0.45) spread *= 0.45; // first shot of a burst is true
   gun.bloom = Math.min(def.spread * 0.9 + 0.6, gun.bloom + def.spread * 0.14 + 0.1);
 
   camera.updateMatrixWorld();
@@ -1262,8 +1269,14 @@ function shoot(def, t, dt) {
 
   const [kickP, kickY] = def.recoil.map((v) => v * (gun.att?.includes('grip') ? 0.7 : 1));
   const k = ads ? 0.75 : 1;
-  gun.kick += kickP * DEG * k * 0.75;
-  gun.kickYaw += (Math.random() - 0.5) * 2 * kickY * DEG * k;
+  // learnable recoil pattern: climb grows through a burst, horizontal walk
+  // follows a fixed sine per weapon so spraying can be pulled against
+  gun.shots = t - gun.lastShot > 0.45 ? 0 : gun.shots + 1;
+  const climb = 1 + Math.min(0.55, gun.shots * 0.045);
+  gun.kick += kickP * DEG * k * 0.8 * climb;
+  gun.kickYaw += (Math.sin(gun.shots * 0.9 + def.rpm * 0.01) * 0.8 + (Math.random() - 0.5) * 0.5) * kickY * DEG * k;
+  gun.fovKick = Math.min(2.2, gun.fovKick + (def.cls === 'SHOTGUN' || def.cls === 'SNIPER' ? 1.6 : 0.35));
+  effects.shake = Math.max(effects.shake, def.cls === 'SHOTGUN' || def.cls === 'SNIPER' ? 0.16 : 0.045);
   local.pitch = Math.min(1.5, local.pitch + kickP * DEG * k * 0.35);
   vm.fire(kickP);
   sound.gun(gun.id);
@@ -1294,12 +1307,17 @@ function updateCamera(dt, t) {
     const def = WEAPONS[gun.id];
     if (local.ads && def) fov = (2 * Math.atan(Math.tan((BASE_FOV * DEG) / 2) / (def.zoom * (gun.att?.includes('scope') ? 1.9 : 1)))) / DEG;
     else if (local.tacT > 0) fov += 9; else if (local.sprint || local.slideT > 0) fov += 6;
-    camera.position.set(b.x + Math.cos(local.yaw) * local.lean * 0.42, local.eyeY(dt), b.z - Math.sin(local.yaw) * local.lean * 0.42);
+    G.bobT = (G.bobT ?? 0) + dt * (local.sprint ? 11.5 : 8.5) * (b.onGround && Math.hypot(b.vx, b.vz) > 1.2 && !local.ads ? 1 : 0);
+    const bob = Math.sin(G.bobT) * (local.tacT > 0 ? 0.045 : local.sprint ? 0.036 : 0.022);
+    G.landDip = Math.max(0, (G.landDip ?? 0) - dt * 0.55);
+    camera.position.set(b.x + Math.cos(local.yaw) * local.lean * 0.42, local.eyeY(dt) + bob - G.landDip, b.z - Math.sin(local.yaw) * local.lean * 0.42);
     camera.rotation.set(
       local.pitch + gun.kick + (Math.random() - 0.5) * shake * 0.07,
       local.yaw + gun.kickYaw + (Math.random() - 0.5) * shake * 0.07,
-      s === ST.DOWNED ? 0.14 : local.slideT > 0 ? 0.045 : -local.lean * 0.16,
+      s === ST.DOWNED ? 0.14 : local.vault ? 0.1 : local.slideT > 0 ? 0.085 : -local.lean * 0.16 + Math.sin(G.bobT * 0.5) * 0.006,
     );
+    gun.fovKick = Math.max(0, gun.fovKick - dt * 9);
+    fov += gun.fovKick;
   } else if (s === ST.PLANE) {
     const info = G.plane, k = Math.max(0, (t + G.offset) / info.dur);
     tmp.set(info.from[0] + (info.to[0] - info.from[0]) * k, info.from[1], info.from[2] + (info.to[2] - info.from[2]) * k);
@@ -1474,7 +1492,7 @@ const moveCtx = {
   onStep: (loud) => sound.step(null, footing(), loud),
   onJump: () => sound.step(null, footing(), 1.4),
   onSlide: () => sound.step(null, footing(), 2.2),
-  onLand: (speed) => { sound.step(null, footing(), Math.min(2.6, speed * 0.16)); vm.land(speed); },
+  onLand: (speed) => { sound.step(null, footing(), Math.min(2.6, speed * 0.16)); vm.land(speed); G.landDip = Math.min(0.22, 0.05 + speed * 0.012); },
   onFall: (speed) => { G.pendingFall = r2(speed); effects.shake = Math.max(effects.shake, 0.4); },
 };
 

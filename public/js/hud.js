@@ -242,6 +242,7 @@ export class HUD {
   hitmarker(kind) {
     const h = $('hitmarker');
     h.className = kind;
+    h.style.animation = 'none'; void h.offsetWidth; h.style.animation = '';
     h.style.opacity = 1;
     this.hitT = kind === 'kill' ? 0.4 : 0.16;
   }
@@ -250,6 +251,9 @@ export class HUD {
     const el = document.createElement('div');
     el.className = 'dmgnum';
     el.textContent = amount;
+    el.style.fontSize = (amount >= 100 ? 26 : amount >= 50 ? 21 : 16) + 'px';
+    el.style.fontWeight = '900';
+    el.style.textShadow = '0 1px 3px #000,0 0 8px rgba(0,0,0,.55)';
     el.style.color = color;
     $('markers').append(el);
     this.nums.push({ el, pos: pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.6, 0, (Math.random() - 0.5) * 0.6)), t: 0 });

@@ -285,6 +285,15 @@ export class World {
   }
 
   breakWindow(id) { this.brokenWindows.add(id); }
+  // body centre inside a broken window opening (vaulting through): the sill
+  // and header boxes legitimately overlap a crouched body there
+  inWindowOpening(x, y, z) {
+    for (const w of this.map.windows ?? []) {
+      if (!this.brokenWindows.has(w.id)) continue;
+      if (Math.abs(x - w.cx) < 0.8 && Math.abs(z - w.cz) < 0.8 && y > w.sill - 0.45 && y < w.sill + 0.65) return true;
+    }
+    return false;
+  }
   // nearest intact window pane along a ray, or null
   windowHit(ox, oy, oz, dx, dy, dz, maxD) {
     const ix = 1 / (dx || 1e-9), iy = 1 / (dy || 1e-9), iz = 1 / (dz || 1e-9);

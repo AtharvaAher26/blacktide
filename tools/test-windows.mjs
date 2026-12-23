@@ -3,6 +3,7 @@
 import { Match } from '../server/match.js';
 import { World } from '../shared/physics.js';
 import { ST } from '../shared/config.js';
+import { LocalPlayer } from '../public/js/player.js';
 const fakeHub = { matches: new Set(), join() {} };
 let fails = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${extra}`); if (!ok) fails++; };
@@ -41,5 +42,32 @@ check('melee breaks window', m.world.brokenWindows.has(win2.id));
 const c2 = { name: 'Late', ws: { readyState: 1, send() {} }, out: [], actor: null, match: null };
 c2.actor = a; m.sendStart(c2, true);
 check('per-match isolation', !new World(m.map).brokenWindows.size);
+// dedicated window vault: enter AND exit from many positions, both sides
+{
+  let tot = 0, ok = 0;
+  const input = { down: () => false, hit: () => false };
+  for (const w of m.map.windows.slice(0, 120)) {
+    m.world.brokenWindows.clear(); m.world.breakWindow(w.id);
+    for (const side of [1, -1]) for (const dist of [0.45, 0.8, 1.2, 1.6]) {
+      const p = new LocalPlayer(m.world);
+      let x, z, yaw;
+      if (w.axis === 'x') { x = w.cx; z = w.cz + side * dist; yaw = side > 0 ? 0 : Math.PI; }
+      else { z = w.cz; x = w.cx + side * dist; yaw = side > 0 ? Math.PI / 2 : -Math.PI / 2; }
+      p.reset(x, w.sill - 1.05, z, ST.GROUND); p.yaw = yaw; p.body.onGround = true;
+      tot++;
+      if (!p.startWindowVault()) continue;
+      for (let i = 0; i < 40 && p.vault; i++) p.update(1 / 30, input, { control: false });
+      const crossed = w.axis === 'x' ? Math.sign(p.body.z - w.cz) === -side : Math.sign(p.body.x - w.cx) === -side;
+      if (crossed && !p.vault) ok++;
+    }
+  }
+  check('window vault enter/exit sweep', ok / tot > 0.85, `${ok}/${tot}`);
+  // intact glass: vault refused
+  const w = m.map.windows[0];
+  m.world.brokenWindows.clear();
+  const p = new LocalPlayer(m.world);
+  p.reset(w.cx, w.sill - 1.05, w.cz + 0.8, ST.GROUND); p.yaw = 0;
+  check('intact window vault refused', !p.startWindowVault() && p.windowVault()?.broken === false);
+}
 console.log(fails ? `${fails} FAILURES` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

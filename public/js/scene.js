@@ -98,8 +98,8 @@ export function createEnvironment(scene, renderer, theme = null) {
   };
   bakeEnv(nightF);
 
-  scene.fog = new THREE.FogExp2(HORIZON.clone(), 0.00122);
-  const sun = new THREE.DirectionalLight(0xffe0b0, 3.25);
+  scene.fog = new THREE.FogExp2(HORIZON.clone(), 0.00105);
+  const sun = new THREE.DirectionalLight(0xffdfae, 3.65);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   const cam = sun.shadow.camera;
@@ -112,7 +112,7 @@ export function createEnvironment(scene, renderer, theme = null) {
   sun.shadow.radius = 2.5; // soft edge (PCFSoft, set below)
   if (renderer.shadowMap.type !== THREE.PCFSoftShadowMap) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   scene.add(sun, sun.target);
-  const hemi = new THREE.HemisphereLight(0xbcd6ff, 0x77644c, 0.62);
+  const hemi = new THREE.HemisphereLight(0xa9c8ee, 0x6b5a40, 0.5);
   scene.add(hemi);
   // warm ground bounce from the opposite side so shadowed faces keep shape
   const bounce = new THREE.DirectionalLight(0xffd9a8, 0.32);
@@ -176,14 +176,14 @@ export function createEnvironment(scene, renderer, theme = null) {
     skyMat.uniforms.horizon.value.lerpColors(P.horizon[0], P.horizon[1], n);
     skyMat.uniforms.zenith.value.lerpColors(P.zenith[0], P.zenith[1], n);
     sun.color.lerpColors(P.sunCol[0], P.sunCol[1], n);
-    sun.intensity = 3.25 + (1.35 - 3.25) * n; // bright moonlight, still casts shadows
+    sun.intensity = 3.65 + (1.35 - 3.65) * n; // bright moonlight, still casts shadows
     hemi.color.lerpColors(P.hemiSky[0], P.hemiSky[1], n);
     hemi.groundColor.lerpColors(P.hemiGround[0], P.hemiGround[1], n);
-    hemi.intensity = 0.62 + (0.95 - 0.62) * n;
+    hemi.intensity = 0.5 + (0.95 - 0.5) * n;
     bounce.intensity = 0.32 * (1 - n) + 0.24 * n;
     scene.environmentIntensity = 0.5 + (0.46 - 0.5) * n;
     waterMat.color.lerpColors(P.water[0], P.water[1], n);
-    renderer.toneMappingExposure = (1.1 + 0.18 * n) * (typeof window !== 'undefined' ? (window.__btBright ?? 1) : 1);
+    renderer.toneMappingExposure = (1.04 + 0.24 * n) * (typeof window !== 'undefined' ? (window.__btBright ?? 1) : 1);
   };
   applyNight();
 
@@ -863,6 +863,52 @@ function buildWindows(map) {
   };
 }
 
+// Street dressing: lamp posts at building corners + barriers/sandbags at buy
+// stations. Two instanced meshes, visual only (thin poles, no fake cover).
+function buildStreetProps(map) {
+  const group = new THREE.Group();
+  const spots = [];
+  for (const b of map.interiors ?? []) {
+    if ((b.x1 - b.x0) < 7) continue;
+    spots.push([b.x0 - 1.6, b.base, b.z0 - 1.6, 0.8], [b.x1 + 1.6, b.base, b.z1 + 1.6, -2.3]);
+  }
+  if (spots.length) {
+    const pole = new THREE.CylinderGeometry(0.07, 0.1, 5.6, 7).translate(0, 2.8, 0);
+    const arm = new THREE.BoxGeometry(0.08, 0.08, 1.7).translate(0, 5.55, 0.8);
+    const head = new THREE.BoxGeometry(0.34, 0.12, 0.62).translate(0, 5.48, 1.55);
+    const geo = mergeGeometries([pole.toNonIndexed(), arm.toNonIndexed(), head.toNonIndexed()]);
+    const mat = new THREE.MeshStandardMaterial({ color: 0x2c3136, roughness: 0.55, metalness: 0.6, emissive: 0xffc37a, emissiveIntensity: 0.12 });
+    mat.userData.own = true;
+    const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
+    const dummy = new THREE.Object3D();
+    spots.forEach(([x, y, z, ry], i) => {
+      dummy.position.set(x, y, z); dummy.rotation.set(0, ry, 0); dummy.scale.setScalar(1);
+      dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.castShadow = true;
+    group.add(mesh);
+  }
+  const bags = [];
+  for (const [x, y, z] of map.buyStations ?? []) {
+    for (let i = 0; i < 5; i++) bags.push([x - 2.4 + i * 1.2, y, z + 2.6, i % 2]);
+    for (let i = 0; i < 4; i++) bags.push([x - 1.8 + i * 1.2, y + 0.42, z + 2.6, (i + 1) % 2]);
+  }
+  if (bags.length) {
+    const geo = new THREE.SphereGeometry(0.62, 9, 7).scale(1, 0.42, 0.62);
+    const mat = new THREE.MeshStandardMaterial({ color: 0x6d6248, roughness: 0.95 });
+    mat.userData.own = true;
+    const mesh = new THREE.InstancedMesh(geo, mat, bags.length);
+    const dummy = new THREE.Object3D();
+    bags.forEach(([x, y, z, r], i) => {
+      dummy.position.set(x, y + 0.24, z); dummy.rotation.set(0, r * 0.35, 0); dummy.scale.setScalar(1);
+      dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return group;
+}
+
 let SHARED_MATS = null; // painted canvas textures are map-independent: build once
 export function buildWorld(scene, map) {
   const mats = SHARED_MATS ??= createMaterials();
@@ -873,6 +919,7 @@ export function buildWorld(scene, map) {
   const windows = buildWindows(map);
   group.add(windows.mesh);
   group.add(buildParkedCars(map));
+  group.add(buildStreetProps(map));
   group.add(buildVegetation(map));
   const grass = createGrass(map);
   group.add(grass.mesh);

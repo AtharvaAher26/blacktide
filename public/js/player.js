@@ -21,6 +21,7 @@ export class LocalPlayer {
     this.tacT = 0; this.tacCd = 0; this.lean = 0;
     this.ads = false;
     this.mantle = null;
+    this.vault = null;
     this.landed = false;
     this.fallSpeed = 0;
     this.eye = PLAYER.eyeStand;
@@ -47,6 +48,9 @@ export class LocalPlayer {
   }
 
   tryMantle() {
+    // facing an intact window: glass must be broken first, no mantling through it
+    const wv = this.windowVault();
+    if (wv && !wv.broken) return false;
     const b = this.body, w = this.world;
     const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
     const px = b.x + fx * 0.75, pz = b.z + fz * 0.75;
@@ -92,6 +96,43 @@ export class LocalPlayer {
     return false;
   }
 
+  // Nearest window we can vault through: close, roughly faced, sill within
+  // reach. Returns { win, broken, to } with the landing spot on the far side,
+  // or null. Dedicated path because generic mantle only succeeded from ~1/4
+  // of positions in front of a window (sill/headroom checks rejected it).
+  windowVault() {
+    const b = this.body, w = this.world;
+    if (this.state !== ST.GROUND || this.mantle || this.vault) return null;
+    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+    let best = null, bestD = 2.0;
+    for (const win of w.map.windows ?? []) {
+      const dx = win.cx - b.x, dz = win.cz - b.z, d = Math.hypot(dx, dz);
+      if (d > bestD || d < 0.05) continue;
+      if ((dx * fx + dz * fz) / d < 0.3) continue; // must face it
+      const rise = win.sill - b.y;
+      if (rise < -1.3 || rise > 1.85) continue; // sill reachable / drop-out ok
+      // far side is opposite the side we stand on, along the wall normal
+      const side = win.axis === 'x' ? Math.sign(b.z - win.cz) || 1 : Math.sign(b.x - win.cx) || 1;
+      const tx = win.axis === 'x' ? win.cx : win.cx - side * 1.1;
+      const tz = win.axis === 'x' ? win.cz - side * 1.1 : win.cz;
+      const gy = w.groundBelow(tx, win.sill + 0.1, tz, b.r, 4.5);
+      const ty = gy ?? win.sill - 1.05;
+      if (!w.fits(tx, ty + 0.02, tz, PLAYER.crouchH, b.r)) continue;
+      best = { win, broken: w.brokenWindows.has(win.id), to: [tx, ty + 0.02, tz], mid: [win.cx, win.sill - 0.04, win.cz] };
+      bestD = d;
+    }
+    return best;
+  }
+
+  startWindowVault(v = this.windowVault()) {
+    if (!v || !v.broken) return false;
+    const b = this.body;
+    this.vault = { from: [b.x, b.y, b.z], mid: v.mid, to: v.to, t: 0, dur: 0.42 };
+    this.crouch = true;
+    this.slideT = 0;
+    return true;
+  }
+
   update(dt, input, ctx) {
     const b = this.body, w = this.world;
     this.landed = false;
@@ -130,6 +171,21 @@ export class LocalPlayer {
         b.vz *= 0.3;
         b.onGround = true;
       }
+      return;
+    }
+
+    if (this.vault) {
+      const v = this.vault;
+      v.t += dt / v.dur;
+      const k = Math.min(1, v.t);
+      // rise to the sill, pass through the opening centre, drop far side
+      const a = k < 0.5 ? v.from : v.mid, c = k < 0.5 ? v.mid : v.to, s = k < 0.5 ? k * 2 : (k - 0.5) * 2;
+      const e = s * s * (3 - 2 * s);
+      b.x = a[0] + (c[0] - a[0]) * e;
+      b.y = a[1] + (c[1] - a[1]) * e;
+      b.z = a[2] + (c[2] - a[2]) * e;
+      b.h = PLAYER.crouchH;
+      if (k >= 1) { this.vault = null; b.vx = b.vy = b.vz = 0; b.onGround = true; }
       return;
     }
 
@@ -190,7 +246,7 @@ export class LocalPlayer {
     if (ctx.control && input.hit('Space') && !downed) {
       if (this.crouch && this.slideT <= 0) {
         if (w.fits(b.x, b.y + 0.02, b.z, PLAYER.standH, b.r)) this.crouch = false;
-      } else if (!this.tryMantle() && b.onGround) {
+      } else if (!this.startWindowVault() && !this.tryMantle() && b.onGround) {
         // Jump only from the ground, at exactly jump speed — assignment, not
         // addition, so it can never stack into a double-jump.
         b.vy = PLAYER.jump;

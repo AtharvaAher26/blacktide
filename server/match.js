@@ -1214,7 +1214,7 @@ export class Match {
     const dist = Math.hypot(x - a.x, z - a.z);
     const inBounds = s === ST.GULAG ? Math.abs(x - a.gulag.arena.cx) < 15 && Math.abs(z - a.gulag.arena.cz) < 11 : Math.abs(x) <= 325 && Math.abs(z) <= 325;
     const climb = (s === ST.GROUND || s === ST.GULAG || s === ST.DOWNED) && (y - a.y > Math.max(1.2, dt * 9 + 0.6));
-    const inSolid = (s === ST.GROUND || s === ST.GULAG) && !this.world.fits(x, y + 0.02, z, a.h, a.r * 0.8);
+    const inSolid = (s === ST.GROUND || s === ST.GULAG) && !this.world.inWindowOpening(x, y, z) && !this.world.fits(x, y + 0.02, z, a.h, a.r * 0.8);
     if (dist > a.budget + 1.2 || !inBounds || climb || inSolid) {
       this.teleport(a, a.x, a.y, a.z);
       return;

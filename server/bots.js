@@ -66,7 +66,20 @@ export function thinkBot(match, a, dt) {
       glide(match, a, dt);
       break;
     case ST.GROUND:
-      onGround(match, a, dt);
+      if (a.ai.vault) {
+        const v = a.ai.vault;
+        v.t += dt / 0.45;
+        const k = Math.min(1, v.t);
+        const p0 = k < 0.5 ? v.from : v.mid, p1 = k < 0.5 ? v.mid : v.to, s = k < 0.5 ? k * 2 : (k - 0.5) * 2;
+        const e = s * s * (3 - 2 * s);
+        a.x = p0[0] + (p1[0] - p0[0]) * e;
+        a.y = p0[1] + (p1[1] - p0[1]) * e;
+        a.z = p0[2] + (p1[2] - p0[2]) * e;
+        a.h = PLAYER.crouchH;
+        a.flags = FL.CROUCH;
+        a.vx = a.vy = a.vz = 0;
+        if (k >= 1) { a.ai.vault = null; a.onGround = true; a.ai.path = null; }
+      } else onGround(match, a, dt);
       break;
     case ST.DOWNED:
       crawl(match, a, dt);
@@ -757,6 +770,23 @@ function finishMove(match, a, dt, wantsMove, crouch, sprint) {
   ai.stuckT += dt;
   if (ai.stuckT >= 1) {
     if (wantsMove && Math.hypot(a.x - ai.lx, a.z - ai.lz) < 0.7) {
+      // stuck at a wall with a window in reach: smash + vault through it
+      let vaulted = false;
+      for (const win of match.map.windows ?? []) {
+        const d = Math.hypot(win.cx - a.x, win.cz - a.z);
+        if (d > 1.9 || win.sill - a.y < -1.3 || win.sill - a.y > 1.85) continue;
+        const side = win.axis === 'x' ? Math.sign(a.z - win.cz) || 1 : Math.sign(a.x - win.cx) || 1;
+        const tx = win.axis === 'x' ? win.cx : win.cx - side * 1.1;
+        const tz = win.axis === 'x' ? win.cz - side * 1.1 : win.cz;
+        const gy = match.world.groundBelow(tx, win.sill + 0.1, tz, a.r, 4.5);
+        const ty = (gy ?? win.sill - 1.05) + 0.02;
+        if (!match.world.fits(tx, ty, tz, PLAYER.crouchH, a.r)) continue;
+        match.breakWindow(win, a);
+        ai.vault = { from: [a.x, a.y, a.z], mid: [win.cx, win.sill - 0.04, win.cz], to: [tx, ty, tz], t: 0 };
+        vaulted = true;
+        break;
+      }
+      if (vaulted) { ai.stuckT = 0; ai.lx = a.x; ai.lz = a.z; return; }
       a.vy = PLAYER.jump;
       a.onGround = false;
       if (ai.path && ai.pi < ai.path.length - 1) ai.pi++; // skip the corner we are stuck on

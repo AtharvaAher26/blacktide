@@ -215,7 +215,11 @@ export class Sound {
     if (far > 0) this._play(out, `${id}_far`, { rate, gain: far });
     // a low thump gives your own weapon weight; heavy guns keep a faint
     // chest-thump at range so distant sniper/shotgun fire still reads
-    if (!pos) this._tone(out, { f0: id === 'sniper' || id === 'shotgun' ? 90 : 150, f1: 40, dur: 0.11, gain: 0.55 });
+    if (!pos) {
+      this._tone(out, { f0: id === 'sniper' || id === 'shotgun' ? 90 : 150, f1: 40, dur: 0.11, gain: 0.55 });
+      this._noise(out, { dur: 0.03, freq: 7500, type: 'highpass', gain: 0.5 }); // crack
+      this._noise(out, { dur: 0.05, freq: 2400, type: 'bandpass', q: 1.6, gain: 0.32, at: 0.045 }); // action cycle
+    }
     else if ((id === 'sniper' || id === 'shotgun') && d > 40) {
       this._tone(out, { f0: 85, f1: 38, dur: 0.22, gain: 0.5 / (1 + d / 70), at: 0.02 });
     }
