@@ -1,4 +1,12 @@
 # Changelog
+
+## 1.4.0 — 2026-12-23
+- Blueprint UI: dark tactical Operations Center, functional Play/Operators/Loadout/Armory/Missions/Profile/Settings sections, prominent Deploy.
+- Lobby squad slots with server-synced Ready/Not Ready status.
+- Mobile: button size/opacity, left-handed layout, gyroscope aiming, capped ADS aim assist.
+- Graphics Ultra preset; instanced road reflectors/rubble; environmental birds/distant combat/indoor audio state.
+- Server per-message-type rate limits in addition to global limit and authoritative validation.
+- Blueprint regression test added to npm test.
 ## 1.3.0 — 2026-12-23
 - Audit roadmap pass: exact mode capacities/team sizes, full-room rejection, two-client WebSocket + reconnect regression tests.
 - Training Range: solo firing range, 12 respawning targets, unlimited reserve ammo, attachment test loadouts.

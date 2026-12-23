@@ -939,6 +939,47 @@ function buildStreetProps(map) {
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
   }
+  // Road-edge reflectors + scattered rubble: instanced, visual detail only.
+  const reflectors = [];
+  for (const road of map.roads ?? []) for (let i = 1; i < road.length; i++) {
+    const [ax, az] = road[i - 1], [bx, bz] = road[i];
+    const len = Math.hypot(bx - ax, bz - az), steps = Math.floor(len / 18);
+    for (let k = 1; k <= steps; k++) {
+      const t = k / (steps + 1), x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      const nx = -(bz - az) / (len || 1), nz = (bx - ax) / (len || 1);
+      reflectors.push([x + nx * 4.6, z + nz * 4.6], [x - nx * 4.6, z - nz * 4.6]);
+    }
+  }
+  if (reflectors.length) {
+    const geo = mergeGeometries([
+      new THREE.CylinderGeometry(0.035, 0.045, 0.75, 6).translate(0, 0.38, 0).toNonIndexed(),
+      new THREE.BoxGeometry(0.16, 0.1, 0.05).translate(0, 0.72, 0).toNonIndexed(),
+    ]);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.45, emissive: 0xff8c2e, emissiveIntensity: 0.35 });
+    mat.userData.own = true;
+    const mesh = new THREE.InstancedMesh(geo, mat, reflectors.length);
+    const dummy = new THREE.Object3D();
+    reflectors.forEach(([x, z], i) => { dummy.position.set(x, map.height(x, z), z); dummy.rotation.set(0, i * 0.7, 0); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix); });
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+  }
+  const rubble = [];
+  for (const b of map.interiors ?? []) for (let i = 0; i < 5; i++) {
+    const x = b.x0 - 2 + ((i * 37) % Math.max(2, Math.floor(b.x1 - b.x0 + 4)));
+    const z = i % 2 ? b.z1 + 1.4 : b.z0 - 1.4;
+    rubble.push([x, z, 0.25 + (i % 3) * 0.16]);
+  }
+  if (rubble.length) {
+    const geo = new THREE.DodecahedronGeometry(0.42, 0);
+    const mat = new THREE.MeshStandardMaterial({ color: 0x77716a, roughness: 1, flatShading: true });
+    mat.userData.own = true;
+    const mesh = new THREE.InstancedMesh(geo, mat, rubble.length);
+    const dummy = new THREE.Object3D();
+    rubble.forEach(([x, z, sc], i) => { dummy.position.set(x, map.height(x, z) + sc * 0.35, z); dummy.rotation.set(i, i * 1.7, i * 0.4); dummy.scale.setScalar(sc / 0.42); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix); });
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+  }
   return group;
 }
 

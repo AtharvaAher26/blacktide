@@ -55,13 +55,15 @@ export class Hub {
   }
 
   connect(ws) {
-    const c = { id: this.nextClient++, ws, match: null, actor: null, name: 'Operator', out: [], rate: 0, rateT: Date.now(), alive: true };
+    const c = { id: this.nextClient++, ws, match: null, actor: null, name: 'Operator', out: [], rate: 0, rateT: Date.now(), alive: true, ready: false, typeRate: new Map() };
     ws.on('message', (data) => {
       const now = Date.now();
-      if (now - c.rateT > 1000) { c.rateT = now; c.rate = 0; }
+      if (now - c.rateT > 1000) { c.rateT = now; c.rate = 0; c.typeRate.clear(); }
       if (++c.rate > 200) return;
       let m;
       try { m = JSON.parse(data); } catch { return; }
+      const typeLimit = { chat: 8, ping: 20, buy: 30, use: 60, fire: 90, mv: 90 }[m?.t];
+      if (typeLimit) { const n = (c.typeRate.get(m.t) ?? 0) + 1; c.typeRate.set(m.t, n); if (n > typeLimit) return; }
       if (!m || typeof m.t !== 'string') return;
       try { this.onMessage(c, m); } catch (err) { console.error('message error', m.t, err); }
     });
@@ -220,7 +222,7 @@ export class Match {
     const msg = {
       t: 'lobby', room: this.room, mode: this.mode, diff: this.diffName, size: this.size, variant: this.variant, mapId: this.mapId,
       countdown: this.countdown === null ? null : Math.ceil(this.countdown), mutator: { id: this.mutator.id, name: this.mutator.name, desc: this.mutator.desc, icon: this.mutator.icon },
-      players: [...this.clients].map((c) => c.name),
+      players: [...this.clients].map((c) => ({ name: c.name, ready: !!c.ready })), squadSize: this.squadSize,
     };
     for (const c of this.clients) send(c, msg);
   }
@@ -1209,6 +1211,7 @@ export class Match {
   // ---------- client messages ----------
   onMessage(c, m) {
     if (this.state === 'lobby') {
+      if (m.t === 'ready') { c.ready = !!m.ready; this.sendLobby(); }
       if (m.t === 'start') { this.countdown = Math.min(this.countdown ?? 3, 3); this.sendLobby(); }
       if (m.t === 'chat') this.chat(c, m);
       return;

@@ -12,3 +12,10 @@
 - [ ] Weather auto/rain/fog/dust; overlay open cannot fire/move underneath (touch too)
 - [ ] Leave match needs second confirm; pause says still vulnerable
 - [ ] Two browsers same room; disconnect/reconnect keeps same soldier
+
+## Blueprint v1.4 checks
+- [ ] Main nav sections render real data; Deploy remains prominent
+- [ ] Lobby squad slots and Ready state sync between two browsers
+- [ ] Mobile button size/opacity, left-handed layout, gyro permission, aim assist slider
+- [ ] Ultra preset on desktop; Low remains playable on weak phone
+- [ ] Chat/ping/fire spam is rate-limited without breaking normal play

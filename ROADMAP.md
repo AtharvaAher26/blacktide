@@ -1,4 +1,4 @@
-# BLACKTIDE audit roadmap status (v1.3.0)
+# BLACKTIDE audit roadmap status (v1.4.0)
 
 Direction: realistic military, PC + mobile, stability + visuals together.
 Engine stays Three.js/WebGL; no paid assets/services, no copied brands.
@@ -25,3 +25,6 @@ Engine stays Three.js/WebGL; no paid assets/services, no copied brands.
 - True recorded killcam replay (current killcam spectates killer with weapon/distance details).
 - Real-device mobile FPS and two-human internet playtest still need Atharva/friends on real hardware; headless tests cannot prove feel.
 - Render Free sleep/cold start remains a hosting limit; client shows waking/reconnect states.
+
+## Done in v1.4.0
+- Operations Center sections, squad ready lobby, mobile HUD customization/gyro/aim assist, Ultra preset, ambience, per-type rate limits.

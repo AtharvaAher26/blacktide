@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const html = readFileSync('public/index.html', 'utf8');
+const main = readFileSync('public/js/main.js', 'utf8');
+const css = readFileSync('public/style.css', 'utf8');
+const match = readFileSync('server/match.js', 'utf8');
+for (const section of ['play','operators','loadout','armory','missions','profile','settings']) assert(html.includes(`data-section="${section}"`), section);
+for (const id of ['sectionpanel','squadslots','readybtn','touchscale','touchopacity','aimassist','lefthand','gyro']) assert(html.includes(`id="${id}"`), id);
+assert(html.includes('data-v="ultra"'));
+assert(main.includes('renderSection') && main.includes('deviceorientation') && main.includes('aimAssist'));
+assert(css.includes('bt-left-handed') && css.includes('--touch-scale'));
+assert(match.includes("m.t === 'ready'") && match.includes('typeRate'));
+console.log('blueprint UI/mobile/server checks passed');

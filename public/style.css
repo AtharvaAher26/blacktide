@@ -653,3 +653,20 @@ button{touch-action:manipulation;cursor:pointer}button:disabled{opacity:.65;curs
 body.bt-overlay #touchui{pointer-events:none!important;opacity:.25}
 .career-card #career{line-height:1.55;color:#d7e3ee}
 #loadbar{transition:width .25s ease}
+
+/* v1.4 blueprint: dark tactical operations UI */
+:root{--olive:#77815a;--amber:#f2a33c;--touch-scale:1;--touch-opacity:.9}
+.topbar{background:linear-gradient(180deg,rgba(5,7,6,.97),rgba(10,13,10,.88));border-bottom:1px solid #39402f}
+.topbar nav{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}.topbar nav button{background:transparent;border:0;border-bottom:2px solid transparent;color:#aeb6a4;padding:9px 10px;letter-spacing:2px;font:700 11px inherit;cursor:pointer;white-space:nowrap}
+.topbar nav button:hover,.topbar nav button.on{color:#fff;border-bottom-color:var(--amber);background:linear-gradient(180deg,transparent,rgba(242,163,60,.12))}
+.brand h1 em{color:var(--amber)} #deploy{background:linear-gradient(135deg,#f6b34d,#d97b24);color:#171106;box-shadow:0 10px 34px rgba(242,163,60,.28);font-size:24px}
+.section-card{border-left:3px solid var(--amber)!important;min-height:150px}.section-card h3{color:var(--amber)}
+.section-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}.section-grid div,.mission-row{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.09);padding:9px}.section-grid b{display:block;color:#fff}.section-grid small,.mission-row small{color:#aeb6a4;line-height:1.45}
+.mission-row{display:flex;justify-content:space-between;gap:12px;margin-top:7px}.mission-row strong{color:#9fca72;white-space:nowrap}
+.squad-slots{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:16px 0}.squad-slot{min-height:82px;border:1px solid #3a4332;background:linear-gradient(160deg,rgba(119,129,90,.18),rgba(0,0,0,.35));padding:10px;text-align:left}.squad-slot.empty{opacity:.45;border-style:dashed}.squad-slot b{display:block;font-size:15px}.squad-slot small{color:#aeb6a4;letter-spacing:1px}.squad-slot .ready{color:#8ee06f;font-weight:800}.squad-slot .waiting{color:var(--amber)}
+#readybtn.on{background:#5d743f;color:#fff;border-color:#9fca72}.pause-sub{letter-spacing:3px;color:var(--amber);font-size:12px;margin:14px 0 2px}
+#touchui .tbtn{opacity:var(--touch-opacity);transform:scale(var(--touch-scale))}#joy{opacity:var(--touch-opacity);transform:scale(var(--touch-scale));transform-origin:bottom left}
+body.bt-left-handed #joy{left:auto;right:calc(22px + env(safe-area-inset-right));transform-origin:bottom right}
+body.bt-left-handed .t-fire{right:auto;left:24px}body.bt-left-handed .t-ads{right:auto;left:112px}body.bt-left-handed .t-jump{right:auto;left:28px}body.bt-left-handed .t-crouch{right:auto;left:104px}body.bt-left-handed .t-reload{right:auto;left:176px}body.bt-left-handed .t-use{right:auto;left:184px}body.bt-left-handed .t-swap{right:auto;left:104px}
+@media(max-width:900px){.topbar{gap:10px;padding:0 10px}.topbrand{font-size:15px}.serverpill{display:none}.squad-slots{grid-template-columns:repeat(2,1fr)}}
+@media(prefers-reduced-motion:reduce){.section-card,.topbar nav button{transition:none!important}}

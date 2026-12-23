@@ -5,7 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { ST, PLAYER, WEAPONS, AMMO_TYPES, RARITY, STREAKS, ATTACHMENTS, COSTUMES, CHUTES, weaponStats } from '../../shared/config.js';
+import { ST, PLAYER, WEAPONS, AMMO_TYPES, RARITY, STREAKS, ATTACHMENTS, LOADOUTS, COSTUMES, CHUTES, weaponStats } from '../../shared/config.js';
 import { generateMap, MAPS } from '../../shared/map.js';
 import { World } from '../../shared/physics.js';
 import { buildWorld, createEnvironment } from './scene.js';
@@ -38,7 +38,7 @@ const store = {
   set(v) { try { localStorage.setItem('blacktide', JSON.stringify(v)); } catch { /* storage can be blocked */ } },
 };
 const params = new URLSearchParams(location.search);
-const settings = { name: '', mode: 'solo', diff: 'regular', variant: 'br', mapId: 'kestrel', room: '', quality: 'auto', weather: 'auto', sens: 1, adsSens: 0.75, vol: 0.7, voice: true, fov: 72, colorblind: false, bright: 1, mute: false, onboarded: false, charType: 'male', costume: 0, chute: 0, ...store.get() };
+const settings = { name: '', mode: 'solo', diff: 'regular', variant: 'br', mapId: 'kestrel', room: '', quality: 'auto', weather: 'auto', sens: 1, adsSens: 0.75, vol: 0.7, voice: true, fov: 72, colorblind: false, bright: 1, mute: false, touchScale: 1, touchOpacity: 0.9, aimAssist: 0.4, leftHand: false, gyro: false, onboarded: false, charType: 'male', costume: 0, chute: 0, ...store.get() };
 for (const k of ['room', 'mode', 'diff', 'quality', 'name', 'variant', 'mapId']) if (params.has(k)) settings[k] = params.get(k);
 if (!MAPS[settings.mapId]) settings.mapId = 'kestrel';
 if (!settings.name) settings.name = 'Operator' + Math.floor(100 + Math.random() * 900);
@@ -98,7 +98,7 @@ async function boot() {
   vm = new ViewModel(scene.environment);
 
   bootProgress(82, 'Preparing HUD and effects…');
-  applyQuality(settings.quality === 'auto' ? autoLevel() : { high: 2, medium: 1, low: 0 }[settings.quality] ?? 2);
+  applyQuality(settings.quality === 'auto' ? autoLevel() : { ultra: 3, high: 2, medium: 1, low: 0 }[settings.quality] ?? 2);
   addEventListener('resize', resize);
   addEventListener('orientationchange', () => setTimeout(resize, 60));
   window.visualViewport?.addEventListener('resize', resize);
@@ -148,15 +148,15 @@ function chosenWeather() {
 function applyWeather() { env?.setWeather?.(chosenWeather()); }
 function applyQuality(q) {
   level = q;
-  const cap = matchMedia('(pointer: coarse)').matches ? [0.75, 1, 1.25][q] : [0.7, 1, 1.6][q];
+  const cap = matchMedia('(pointer: coarse)').matches ? [0.75, 1, 1.25, 1.5][q] : [0.7, 1, 1.6, 2][q];
   renderer.setPixelRatio(Math.min(devicePixelRatio, cap));
   // high: 4096 shadow map over a tighter frustum (~2.3cm texels);
   // medium keeps a real shadow map but smaller; low drops shadows entirely
-  env.setShadows(q === 2 ? 4096 : q === 1 ? 1536 : 0, q === 2 ? 47 : 55);
-  built.grass.setRadius(q === 2 ? 46 : q === 1 ? 30 : 0);
+  env.setShadows(q >= 3 ? 4096 : q === 2 ? 4096 : q === 1 ? 1536 : 0, q >= 2 ? 47 : 55);
+  built.grass.setRadius(q >= 3 ? 62 : q === 2 ? 46 : q === 1 ? 30 : 0);
   // anisotropy by quality across every live texture (ground, buildings,
   // water, models) — grazing-angle ground/walls stay sharp on high
-  const aniso = Math.min(q === 2 ? 16 : q === 1 ? 8 : 4, renderer.capabilities.getMaxAnisotropy());
+  const aniso = Math.min(q >= 2 ? 16 : q === 1 ? 8 : 4, renderer.capabilities.getMaxAnisotropy());
   if (aniso !== applyQuality._aniso) { applyQuality._aniso = aniso;
   for (const root of [scene, vm.scene]) {
     root.traverse((o) => {
@@ -169,7 +169,7 @@ function applyQuality(q) {
       }
     });
   } }
-  if (q === 2 && !composer) {
+  if (q >= 2 && !composer) {
     const target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
     composer = new EffectComposer(renderer, target);
     composer.addPass(new RenderPass(scene, camera));
@@ -226,7 +226,7 @@ function activateMap(mapId) {
   if (hud) e.hudImage = hud.setMap(map, built.groundCanvas, e.hudImage);
   entities?.setMap?.(map, world);
   cars?.setMap?.(map, world);
-  built.grass.setRadius(level === 2 ? 46 : level === 1 ? 30 : 0);
+  built.grass.setRadius(level >= 3 ? 62 : level === 2 ? 46 : level === 1 ? 30 : 0);
   if (window.__bt) window.__bt.map = map;
 }
 function mapLoading(on, label) {
@@ -490,6 +490,29 @@ function renderCareer() {
     el.innerHTML = `<b>Level ${st.level ?? 1}</b> · ${st.xp ?? 0} XP<br>${st.matches} matches · ${st.wins ?? 0} wins · ${st.kills ?? 0} kills · ${st.damage ?? 0} damage${mastery ? `<br>Weapon mastery: ${mastery}` : ''}`;
   } catch {}
 }
+
+function applyTouchPrefs() {
+  document.documentElement.style.setProperty('--touch-scale', settings.touchScale ?? 1);
+  document.documentElement.style.setProperty('--touch-opacity', settings.touchOpacity ?? 0.9);
+  document.body.classList.toggle('bt-left-handed', !!settings.leftHand);
+}
+function careerStats() { try { return JSON.parse(localStorage.getItem('blacktide-stats') || '{}'); } catch { return {}; } }
+function renderSection(name = 'play') {
+  const el = $('sectionpanel'); if (!el) return;
+  document.querySelectorAll('#mainnav button').forEach((b) => b.classList.toggle('on', b.dataset.section === name));
+  const st = careerStats();
+  const daily = dailyMutator();
+  const grid = (items) => `<div class="section-grid">${items.map(([b, small]) => `<div><b>${b}</b><small>${small}</small></div>`).join('')}</div>`;
+  if (name === 'operators') el.innerHTML = `<h3>OPERATORS</h3>${grid([[settings.name, `${settings.charType} · ${COSTUMES[Number(settings.costume)||0]} costume`], ['Parachute', CHUTES[Number(settings.chute)||0].name], ['Preview', 'Live operator card below updates instantly'], ['Squad role', settings.mode.toUpperCase()]])}<p>Change type, costume and parachute on the left. Preview is real game model.</p>`;
+  else if (name === 'loadout') el.innerHTML = `<h3>LOADOUT</h3>${grid(LOADOUTS.map((l) => [l.name, l.desc]))}<p>Buy a Loadout Drop in match, then choose class. Attachments change real stats.</p>`;
+  else if (name === 'armory') el.innerHTML = `<h3>ARMORY · ${Object.keys(WEAPONS).length} WEAPONS</h3>${grid(Object.values(WEAPONS).map((w) => [w.name, `${w.cls} · ${w.dmg} dmg · ${w.rpm} RPM · ${w.mag} mag`]))}`;
+  else if (name === 'missions') {
+    const kills = Math.min(10, st.dailyKills ?? 0);
+    el.innerHTML = `<h3>MISSIONS</h3><div class="mission-row"><span><b>Daily eliminations</b><br><small>Defeat operators in any mode</small></span><strong>${kills}/10</strong></div><div class="mission-row"><span><b>${daily.name}</b><br><small>${daily.desc}</small></span><strong>TODAY</strong></div><div class="mission-row"><span><b>Training discipline</b><br><small>Use Training Range to test recoil and attachments</small></span><strong>OPEN</strong></div>`;
+  } else if (name === 'profile') el.innerHTML = `<h3>PROFILE</h3>${grid([[settings.name, `Level ${st.level ?? 1} · ${st.xp ?? 0} XP`], ['Matches', `${st.matches ?? 0} played · ${st.wins ?? 0} wins`], ['Combat', `${st.kills ?? 0} kills · ${st.damage ?? 0} damage`], ['Storage', 'Local browser profile, no account']])}`;
+  else if (name === 'settings') el.innerHTML = `<h3>SETTINGS</h3>${grid([['Graphics', settings.quality.toUpperCase() + ' preset'], ['Weather', settings.weather.toUpperCase()], ['Sensitivity', `Hip ${settings.sens} · ADS ${settings.adsSens}`], ['Mobile', `Buttons ${Math.round((settings.touchScale??1)*100)}% · Aim assist ${Math.round((settings.aimAssist??0.4)*100)}%`]])}<p>Graphics/weather on left. Pause in match for sensitivity, audio, touch size/opacity, left-handed and gyro.</p>`;
+  else el.innerHTML = `<h3>PLAY · OPERATIONS CENTER</h3>${grid([['Deploy', `${settings.variant.toUpperCase()} · ${MAPS[settings.mapId]?.name ?? ''}`], ['Squad', settings.mode.toUpperCase()], ['Room', settings.room || 'Public matchmaking'], ['Daily event', daily.name]])}<p><b>DEPLOY</b> is fastest route into match. Same room code joins friends.</p>`;
+}
 function bindMenus() {
   const daily = dailyMutator();
   const dailyEl = $('dailyevent');
@@ -521,7 +544,9 @@ function bindMenus() {
   seg('diff', 'diff');
   seg('weather', 'weather', () => applyWeather());
   renderCareer();
-  seg('quality', 'quality', (v) => applyQuality(v === 'auto' ? autoLevel() : { high: 2, medium: 1, low: 0 }[v] ?? 2));
+  applyTouchPrefs(); renderSection('play');
+  $('mainnav')?.addEventListener('click', (e) => { const b = e.target.closest('button[data-section]'); if (b) { renderSection(b.dataset.section); try { sound.unlock(); sound.click(1800, 0, 0.1); } catch {} } });
+  seg('quality', 'quality', (v) => applyQuality(v === 'auto' ? autoLevel() : { ultra: 3, high: 2, medium: 1, low: 0 }[v] ?? 2));
   $('name').value = settings.name;
   $('room').value = settings.room;
   $('name').addEventListener('change', () => { settings.name = $('name').value.trim() || settings.name; save(); });
@@ -534,6 +559,7 @@ function bindMenus() {
     setTimeout(() => { if (btn.dataset.confirm === '1') { btn.dataset.confirm = ''; btn.textContent = btn.dataset.label; } }, 3500);
   };
   $('giveup').onclick = (e) => confirmLeave(e.currentTarget);
+  $('readybtn').onclick = () => { const on = !$('readybtn').classList.contains('on'); $('readybtn').classList.toggle('on', on); $('readybtn').textContent = on ? 'READY ✓' : 'READY'; send({ t: 'ready', ready: on }); };
   $('startnow').onclick = () => (G.busy ? deploy(true) : send({ t: 'start' }));
   $('leavelobby').onclick = () => leaveToMenu();
   $('copylink').onclick = () => {
@@ -564,8 +590,20 @@ function bindMenus() {
   $('bright').oninput = (e) => { settings.bright = Number(e.target.value); window.__btBright = settings.bright; env?.refreshLight?.(); save(); };
   $('mute').checked = settings.mute; sound.setVolume(settings.mute ? 0 : settings.vol);
   $('mute').onchange = (e) => { settings.mute = e.target.checked; sound.setVolume(settings.mute ? 0 : settings.vol); save(); };
+  for (const [id, key] of [['touchscale','touchScale'],['touchopacity','touchOpacity'],['aimassist','aimAssist']]) { $(id).value = settings[key]; $(id).oninput = (e) => { settings[key] = Number(e.target.value); applyTouchPrefs(); save(); }; }
+  for (const [id, key] of [['lefthand','leftHand'],['gyro','gyro']]) { $(id).checked = !!settings[key]; $(id).onchange = async (e) => { settings[key] = e.target.checked; applyTouchPrefs(); save(); if (key === 'gyro' && e.target.checked && typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) { try { await DeviceOrientationEvent.requestPermission(); } catch {} } }; }
   if (!settings.onboarded) $('onboard').classList.remove('hidden');
   $('onboardok').onclick = () => { settings.onboarded = true; saveNow(); $('onboard').classList.add('hidden'); };
+  let gyroPrev = null;
+  addEventListener('deviceorientation', (e) => {
+    if (!settings.gyro || G.screen !== 'game' || G.overlay || e.alpha == null) { gyroPrev = null; return; }
+    if (gyroPrev) {
+      let da = e.alpha - gyroPrev.alpha; if (da > 180) da -= 360; if (da < -180) da += 360;
+      const db = (e.beta ?? 0) - (gyroPrev.beta ?? 0);
+      input.dx += da * 7; input.dy += db * 7;
+    }
+    gyroPrev = { alpha: e.alpha, beta: e.beta };
+  });
   addEventListener('offline', () => { $('menuerr').textContent = 'You are offline. Reconnect, then DEPLOY.'; });
   addEventListener('online', () => { $('menuerr').textContent = ''; });
   $('colorblind').checked = settings.colorblind;
@@ -1552,6 +1590,19 @@ function gameFrame(dt, t) {
   if (lookOk) {
     const zoom = Math.tan((BASE_FOV * DEG) / 2) / Math.tan((Math.min(camera.fov, BASE_FOV) * DEG) / 2);
     local.look(input.dx, input.dy, settings.sens * (local.ads ? settings.adsSens : 1), zoom);
+    // Fair touch aim assist: gentle rotational pull only while ADS, capped by setting.
+    if (input.touchMode && local.ads && settings.aimAssist > 0 && entities?.actors) {
+      let best = null, bestScore = 0.09;
+      for (const a of entities.actors.values()) {
+        if (a.id === G.myId || entities.roster.get(a.id)?.squad === G.squadId || a.state !== ST.GROUND) continue;
+        const dx = a.x - local.body.x, dz = a.z - local.body.z, dist = Math.hypot(dx, dz);
+        if (dist < 3 || dist > 90) continue;
+        const want = Math.atan2(-dx, -dz);
+        const err = Math.atan2(Math.sin(want - local.yaw), Math.cos(want - local.yaw));
+        if (Math.abs(err) < bestScore) { bestScore = Math.abs(err); best = err; }
+      }
+      if (best !== null) local.yaw += best * Math.min(1, dt * 5) * settings.aimAssist * 0.55;
+    }
     if (input.lockFailed && input.edge) local.yaw -= input.edge * dt * 2.2;
   }
   if (!G.overlay) {
@@ -1650,7 +1701,10 @@ function gameFrame(dt, t) {
   sound.listener.z = camera.position.z;
   sound.listener.yaw = camera.rotation.y;
   const planeNear = st === ST.PLANE ? 1 : 0;
-  sound.loops(st === ST.FREEFALL ? 1 : st === ST.CHUTE ? 0.4 : 0, planeNear, inGas ? 1 : 0);
+  sound.loops(st === ST.FREEFALL ? 1 : st === ST.CHUTE ? 0.4 : 0.08, planeNear, inGas ? 1 : 0);
+  const indoor = st === ST.GROUND && footing() === 'floor' ? 1 : 0;
+  sound.setIndoor(indoor);
+  sound.ambience(dt, indoor ? 0.15 : 1);
   engineSounds();
 
   const b = local.body;

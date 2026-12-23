@@ -22,10 +22,10 @@
 
 <div id="maploading" class="hidden">LOADING…</div>
 <div id="menu" class="screen hidden">
-  <header class="topbar"><div class="topbrand"><span class="mark"></span>BLACKTIDE</div><nav><span class="on">PLAY</span><span>OPERATOR</span><span>LOADOUT</span><span>SEASON 01</span></nav><div class="serverpill"><i></i><span id="servermap">KESTREL ISLAND</span> · ONLINE</div></header>
+  <header class="topbar"><div class="topbrand"><span class="mark"></span>BLACKTIDE</div><nav id="mainnav" aria-label="Main sections"><button type="button" class="on" data-section="play">PLAY</button><button type="button" data-section="operators">OPERATORS</button><button type="button" data-section="loadout">LOADOUT</button><button type="button" data-section="armory">ARMORY</button><button type="button" data-section="missions">MISSIONS</button><button type="button" data-section="profile">PROFILE</button><button type="button" data-section="settings">SETTINGS</button></nav><div class="serverpill"><i></i><span id="servermap">KESTREL ISLAND</span> · ONLINE</div></header>
   <div class="menu-left">
     <div class="brand">
-      <div class="kicker">SEASON 01 · <span id="kickermap">KESTREL ISLAND</span></div>
+      <div class="kicker">OPERATIONS CENTER · SEASON 01 · <span id="kickermap">KESTREL ISLAND</span></div>
       <h1>BLACK<em>TIDE</em></h1>
       <h2>MULTIPLAYER BATTLE ROYALE</h2>
       <div class="herostats"><span><b>100</b>OPERATORS</span><span><b>4</b>MAPS</span><span><b>10–15</b>MIN MATCH</span></div>
@@ -57,7 +57,7 @@
       <div class="seg" id="weather"><button data-v="auto">AUTO</button><button data-v="clear">CLEAR</button><button data-v="rain">RAIN</button><button data-v="fog">FOG</button><button data-v="dust">DUST</button></div>
     </div>
     <div class="field">GRAPHICS
-      <div class="seg" id="quality"><button data-v="auto">AUTO</button><button data-v="high">HIGH</button><button data-v="medium">MEDIUM</button><button data-v="low">LOW</button></div>
+      <div class="seg" id="quality"><button data-v="auto">AUTO</button><button data-v="high">HIGH</button><button data-v="medium">MEDIUM</button><button data-v="low">LOW</button><button data-v="ultra">ULTRA</button></div>
     </div>
     <button id="deploy" class="cta"><span>DEPLOY</span><small id="deploymap">ENTER KESTREL ISLAND</small></button>
     <button id="rejoin" class="hidden">REJOIN YOUR MATCH</button>
@@ -65,7 +65,7 @@
     <div id="menuerr" role="alert"></div>
     <div id="onboard" class="hidden"><b>NEW OPERATOR?</b><ol><li>Pick mode + map, press DEPLOY.</li><li>Land, loot a weapon, plate up (4).</li><li>Stay in zone, buy gear, last squad wins.</li><li>Night Ops: weapon light is ON, L toggles.</li></ol><button id="onboardok" type="button">GOT IT</button></div>
   </div>
-  <div class="menu-right">
+  <div class="menu-right"><section class="card section-card" id="sectionpanel" aria-live="polite"></section>
     <div class="card operator-card">
       <h3>YOUR OPERATOR</h3>
       <canvas id="oppreview" width="220" height="270"></canvas>
@@ -111,7 +111,7 @@
       </div>
     </div>
   </div>
-  <div class="foot">BLACKTIDE v1.3.0 · Original game, not affiliated with Activision or Call of Duty · No accounts, no analytics, no ads — settings/progression stay in your browser · Assets CC0, see CREDITS</div>
+  <div class="foot">BLACKTIDE v1.4.0 · Original game, not affiliated with Activision or Call of Duty · No accounts, no analytics, no ads — settings/progression stay in your browser · Assets CC0, see CREDITS</div>
 </div>
 
 <div id="lobby" class="screen hidden">
@@ -119,9 +119,9 @@
     <div class="kicker">SQUAD UP</div><h2>PRE-GAME LOBBY</h2>
     <div class="sub" id="lobbyinfo"></div>
     <div id="lobbycount"></div>
-    <div id="lobbyplayers"></div>
+    <div class="squad-slots" id="squadslots" aria-label="Squad slots"></div><div id="lobbyplayers"></div>
     <div class="row">
-      <button id="startnow" class="cta">START NOW</button>
+      <button id="readybtn">READY</button><button id="startnow" class="cta">START NOW</button>
       <button id="copylink">COPY INVITE LINK</button>
       <button id="leavelobby">BACK</button>
     </div>
@@ -232,6 +232,12 @@
     <label class="check"><input type="checkbox" id="voice" checked> Announcer voice</label>
     <label>BRIGHTNESS <input type="range" id="bright" min="0.7" max="1.5" step="0.05" value="1"></label>
     <label class="check"><input type="checkbox" id="mute"> Mute all audio</label>
+    <h3 class="pause-sub">MOBILE CONTROLS</h3>
+    <label>BUTTON SIZE <input type="range" id="touchscale" min="0.75" max="1.35" step="0.05" value="1"></label>
+    <label>BUTTON OPACITY <input type="range" id="touchopacity" min="0.35" max="1" step="0.05" value="0.9"></label>
+    <label>AIM ASSIST <input type="range" id="aimassist" min="0" max="1" step="0.1" value="0.4"></label>
+    <label class="check"><input type="checkbox" id="lefthand"> Left-handed touch layout</label>
+    <label class="check"><input type="checkbox" id="gyro"> Gyroscope aiming (where supported)</label>
     <div class="row"><button id="resume" class="cta">RESUME</button><button id="quit2">LEAVE MATCH</button></div>
     <div class="hint"><b>You are still vulnerable:</b> the match keeps running while you are paused. Settings do not block enemy fire.</div>
   </div>

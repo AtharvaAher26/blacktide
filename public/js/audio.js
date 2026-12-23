@@ -464,6 +464,22 @@ export class Sound {
     this.gasHiss.gain.setTargetAtTime(gas * 0.06, t, 0.3);
   }
 
+  // Sparse environmental life: birds outdoors, distant muffled combat, room tone indoors.
+  ambience(dt, outdoors = 1) {
+    if (!this.ctx || this.volume <= 0) return;
+    this._ambT = (this._ambT ?? 4) - dt;
+    if (this._ambT > 0) return;
+    this._ambT = 5 + Math.random() * 9;
+    const pan = Math.random() * 1.6 - 0.8;
+    if (outdoors > 0.4 && Math.random() < 0.62) {
+      const out = this._out(null, 0.055 * outdoors, 120, 1, { pan });
+      if (out) for (let i = 0; i < 3; i++) this._tone(out, { f0: 2600 + Math.random() * 900, f1: 1900 + Math.random() * 500, dur: 0.11, gain: 0.5, at: i * 0.16 });
+    } else {
+      const out = this._out(null, 0.05, 300, 0.7, { pan });
+      if (out) { this._noise(out, { dur: 0.16, freq: 650, sweep: 180, gain: 0.7 }); this._tone(out, { f0: 95, f1: 45, dur: 0.22, gain: 0.35 }); }
+    }
+  }
+
   say(text) {
     if (!this.voice || !text || !window.speechSynthesis || this.volume <= 0) return;
     try {

@@ -594,7 +594,14 @@ export class HUD {
   lobby(msg) {
     $('lobbyinfo').textContent = `ROOM “${msg.room.toUpperCase()}” · ${MAPS[msg.mapId]?.name ?? 'KESTREL ISLAND'} · ${(msg.variant ?? 'br').toUpperCase()} · ${msg.mode.toUpperCase()} · ${msg.diff.toUpperCase()} BOTS · ${msg.size} OPERATORS${msg.mutator ? ` · ${msg.mutator.icon} ${msg.mutator.name}` : ''}`;
     $('lobbycount').textContent = msg.countdown === null ? 'WAITING' : `DEPLOYING IN ${msg.countdown}`;
-    $('lobbyplayers').innerHTML = msg.players.map((n) => `<span>${esc(n)}</span>`).join('') + `<span style="opacity:.5">+ ${Math.max(0, msg.size - msg.players.length)} bots</span>`;
+    const players = msg.players.map((p) => typeof p === 'string' ? { name: p, ready: false } : p);
+    $('lobbyplayers').innerHTML = players.map((p) => `<span>${esc(p.name)} · ${p.ready ? 'READY' : 'WAITING'}</span>`).join('') + `<span style="opacity:.5">+ ${Math.max(0, msg.size - players.length)} bots</span>`;
+    const slots = $('squadslots');
+    if (slots) slots.innerHTML = Array.from({ length: msg.squadSize ?? 4 }, (_, i) => {
+      const p = players[i];
+      return p ? `<div class="squad-slot"><small>OPERATOR ${i + 1}</small><b>${esc(p.name)}</b><span class="${p.ready ? 'ready' : 'waiting'}">${p.ready ? '● READY' : '○ NOT READY'}</span></div>`
+        : `<div class="squad-slot empty"><small>OPERATOR ${i + 1}</small><b>OPEN SLOT</b><span>Bot fills on deploy</span></div>`;
+    }).join('');
   }
 
   endScreen(msg) {
