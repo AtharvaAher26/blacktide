@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0 — 2026-12-25
+- Graphics pass (11 techniques): displacement-mapped cracked-rock cliffs/boulders at Headwater Falls + Granite Cave; fractal broadleaf/dead trees (recursive branch splitting) with alpha-masked leaf cards; alpha-masked ferns + cliff vines; procedural wood-grain/bark/mossy-rock textures on wood/log/stone; flow-map water (waterfall sheet, plunge pool, stream, main water body); mist/spray/smoke/ember particles + ground haze; 16 emissive lanterns with point lights at camp/falls/cave.
+- High adds bloom (lanterns), planar-reflection plunge pool (flow-distorted, distance-gated) and volumetric light shafts. Ultra adds PCSS soft shadows (blocker search + penumbra PCF) and GTAO (horizon-integral AO). Low/Medium keep the cheap set; Auto never picks Ultra; mobile caps unchanged.
+- Fixed Ultra bypassing the post composer (bloom/grade now apply on Ultra too).
+- Graphics regression test added to npm test.
+
 ## 1.4.0 — 2026-12-23
 - Blueprint UI: dark tactical Operations Center, functional Play/Operators/Loadout/Armory/Missions/Profile/Settings sections, prominent Deploy.
 - Lobby squad slots with server-synced Ready/Not Ready status.

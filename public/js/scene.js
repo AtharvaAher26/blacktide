@@ -5,6 +5,7 @@ import { HALF, HM, HN, distToSeg } from '../../shared/map.js';
 import { makeRng, fbm, noise2 } from '../../shared/rng.js';
 import { createMaterials, detailTexture, waterNormal, grassTexture } from './textures.js';
 import { buildParkedCars } from './vehicles.js';
+import { buildGraphics, fractalTree, leafMaterial, displacedBoulderGeometry, displacedRockMaterial, flowTexture } from './graphics.js';
 
 export const SUN_DIR = new THREE.Vector3(0.46, 0.55, 0.3).normalize();
 const HORIZON = new THREE.Color(0xa9c4d8);
@@ -139,15 +140,24 @@ export function createEnvironment(scene, renderer, theme = null) {
   const waterUniforms = { time: { value: 0 } };
   waterMat.onBeforeCompile = (shader) => {
     shader.uniforms.waterTime = waterUniforms.time;
-    shader.fragmentShader = 'uniform float waterTime;\n' + shader.fragmentShader.replace(
+    shader.uniforms.btFlowMap = { value: flowTexture() };
+    shader.fragmentShader = 'uniform float waterTime;\nuniform sampler2D btFlowMap;\n' + shader.fragmentShader.replace(
       '#include <normal_fragment_maps>',
       `#include <normal_fragment_maps>
-      // second, finer chop layer scrolling against the first so the surface
-      // never reads as one repeating normal tile
-      vec2 wuv = vNormalMapUv * 3.7 + vec2(waterTime * 0.021, -waterTime * 0.016);
-      vec3 wn = texture2D(normalMap, wuv).xyz * 2.0 - 1.0;
-      normal = normalize(normal + (viewMatrix * vec4(wn.x, 0.0, wn.y, 0.0)).xyz * 0.34);`);
+      // Flow-map advection: the chop normal field is carried along the
+      // painted current (RG direction) with two-phase cross-fading, so
+      // ripples curl with the flow instead of scrolling in a straight line.
+      vec2 btFlow = texture2D(btFlowMap, vNormalMapUv * 0.055).rg * 2.0 - 1.0;
+      float btPh0 = fract(waterTime * 0.055);
+      float btPh1 = fract(waterTime * 0.055 + 0.5);
+      vec2 btUv0 = vNormalMapUv * 3.7 + btFlow * btPh0 * 2.6 + vec2(waterTime * 0.012, -waterTime * 0.009);
+      vec2 btUv1 = vNormalMapUv * 3.7 + btFlow * btPh1 * 2.6 + vec2(waterTime * 0.012, -waterTime * 0.009);
+      vec3 btN0 = texture2D(normalMap, btUv0).xyz * 2.0 - 1.0;
+      vec3 btN1 = texture2D(normalMap, btUv1).xyz * 2.0 - 1.0;
+      vec3 wn = mix(btN0, btN1, abs(btPh0 * 2.0 - 1.0));
+      normal = normalize(normal + (viewMatrix * vec4(wn.x, 0.0, wn.y, 0.0)).xyz * 0.38);`);
   };
+  waterMat.customProgramCacheKey = () => 'bt-water-flow';
   const water = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), waterMat);
   water.rotation.x = -Math.PI / 2;
   water.position.y = 0;
@@ -699,18 +709,18 @@ function lumpy(radius, detail, amount, rnd) {
   return g;
 }
 
-function buildVegetation(map) {
+function buildVegetation(map, mats) {
   const rnd = makeRng(12);
   const group = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, metalness: 0, flatShading: true, envMapIntensity: 0.5 }); mat.userData.own = true;
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
-  const instanced = (geo, items, fn, shadow = true) => {
+  const instanced = (geo, items, fn, shadow = true, matOverride = null) => {
     // split into map quadrants so off-screen vegetation is culled
     for (let q = 0; q < 9; q++) {
       const sub = items.filter((t) => Math.min(2, Math.floor((t.x + HALF) / 214)) + 3 * Math.min(2, Math.floor((t.z + HALF) / 214)) === q);
       if (!sub.length) continue;
-      const m = new THREE.InstancedMesh(geo, mat, sub.length);
+      const m = new THREE.InstancedMesh(geo, matOverride ?? mat, sub.length);
       sub.forEach((t, i) => {
         fn(t, dummy);
         dummy.updateMatrix();
@@ -736,11 +746,10 @@ function buildVegetation(map) {
     trunk(),
     ...[[2.25, 2.7, 2.7, 0x2a452a], [1.9, 2.5, 4.05, 0x2e4a2c], [1.5, 2.3, 5.3, 0x335432], [1.05, 2.0, 6.45, 0x3a5e37], [0.6, 1.5, 7.4, 0x42693d]].map(([r, h, y, c]) => paintGeo(new THREE.ConeGeometry(r, h, 9).translate(0, y, 0), c, 0.3, rnd)),
   ]);
-  const broad = mergeGeometries([
-    trunk(),
-    ...[[1.95, 0, 4.9, 0, 0x4a6b31], [1.4, 1.25, 4.15, 0.4, 0x557a38], [1.45, -1.05, 4.45, -0.6, 0x43622c], [1.25, 0.2, 6.15, 0.3, 0x5d823c],
-      [1.05, -0.7, 5.6, 0.85, 0x4f7234], [1.0, 0.95, 5.5, -0.8, 0x46652e], [0.9, 0.1, 3.7, -1.05, 0x517539]].map(([r, x, y, z, c]) => paintGeo(lumpy(r, 1, 0.55, rnd).translate(x, y, z), c, 0.35, rnd)),
-  ]);
+  // Fractal broadleaf: recursive branch splitting + alpha leaf cards.
+  // Two variants alternate so the forest does not read as one cloned tree.
+  const broadVariants = [fractalTree(11, 4, true), fractalTree(47, 4, true)];
+  const barkMat = mats?.bark ?? mat;
   const palm = mergeGeometries([
     paintGeo(new THREE.CylinderGeometry(0.13, 0.24, 5.6, 7).translate(0, 2.8, 0), 0x8a6f4d, 0.3, rnd),
     ...Array.from({ length: 8 }, (_, i) => {
@@ -751,24 +760,25 @@ function buildVegetation(map) {
     }),
     paintGeo(lumpy(0.42, 0, 0.4, rnd).translate(0, 5.55, 0), 0x6b5a34, 0.3, rnd),
   ]);
-  const dead = mergeGeometries([
-    paintGeo(new THREE.CylinderGeometry(0.1, 0.34, 5.2, 7).translate(0, 2.6, 0), 0x3d332a, 0.35, rnd),
-    ...[[0.9, 3.6, 0.4, 2.4], [-1.0, 4.1, -0.3, 2.0], [0.5, 4.7, -0.7, 1.7], [-0.6, 3.1, 0.8, 1.6]].map(([x, y, z, l]) => {
-      const br = new THREE.CylinderGeometry(0.03, 0.1, l, 5);
-      br.translate(0, l / 2, 0); br.rotateZ(x > 0 ? -0.85 : 0.85); br.rotateY(z * 2); br.translate(0, y, 0);
-      return paintGeo(br, 0x463a2f, 0.35, rnd);
-    }),
-  ]);
+  const deadTree = fractalTree(83, 5, false); // bare fractal snag
+  deadTree.branchGeo.scale(0.74, 0.74, 0.74);
+  const deadMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd2, roughness: 0.98, vertexColors: true, envMapIntensity: 0.4 });
+  deadMat.userData.own = true;
   instanced(pine, map.trees.filter((t) => t.t === 0), place);
-  instanced(broad, map.trees.filter((t) => t.t === 1), place);
+  const broadTrees = map.trees.filter((t) => t.t === 1);
+  broadVariants.forEach((variant, vi) => {
+    const items = broadTrees.filter((_, i) => i % 2 === vi);
+    instanced(variant.branchGeo, items, place, true, barkMat);
+    if (variant.leafGeo) instanced(variant.leafGeo, items, place, false, leafMaterial());
+  });
   instanced(palm, map.trees.filter((t) => t.t === 2), place);
-  instanced(dead, map.trees.filter((t) => t.t === 3), place);
-  const rock = paintGeo(lumpy(1, 1, 0.55, rnd).scale(1.05, 0.82, 1.05), 0x7d7a73, 0.28, rnd);
-  instanced(rock, map.rocks, (t, d) => {
+  instanced(deadTree.branchGeo, map.trees.filter((t) => t.t === 3), place, true, deadMat);
+  // displacement-mapped cracked boulders (same colliders as before)
+  instanced(displacedBoulderGeometry(), map.rocks, (t, d) => {
     d.position.set(t.x, t.y + t.s * 0.12, t.z);
     d.rotation.set(0, t.a, 0);
     d.scale.setScalar(t.s);
-  });
+  }, true, displacedRockMaterial(0.3));
   const bushCol = map.theme?.ground === 'sand' ? 0x8a7a42 : map.theme?.ground === 'mud' ? 0x55502f : 0x4c6a30;
   const bush = mergeGeometries([[0.68, 0, 0.38, 0], [0.5, 0.55, 0.27, 0.22], [0.48, -0.45, 0.27, -0.32], [0.42, 0.05, 0.62, -0.15], [0.38, -0.15, 0.3, 0.5]].map(([r, x, y, z]) => paintGeo(lumpy(r * 1.08, 0, 0.7, rnd).translate(x, y, z), bushCol, 0.45, rnd)));
   instanced(bush, map.bushes, place, false);
@@ -994,11 +1004,13 @@ export function buildWorld(scene, map) {
   group.add(windows.mesh);
   group.add(buildParkedCars(map));
   group.add(buildStreetProps(map));
-  group.add(buildVegetation(map));
+  group.add(buildVegetation(map, mats));
   const grass = createGrass(map);
   group.add(grass.mesh);
   const birds = createBirds();
   group.add(birds.mesh);
+  const graphics = buildGraphics(map, SUN_DIR, mats);
+  group.add(graphics.group);
   scene.add(group);
   const dispose = () => {
     scene.remove(group);
@@ -1009,7 +1021,7 @@ export function buildWorld(scene, map) {
       for (const m of ms) if (m.userData.own) { if (!m.userData.keepMap) m.map?.dispose?.(); m.dispose?.(); }
     });
   };
-  return { grass, groundCanvas, mats, group, dispose, windows, birds };
+  return { grass, groundCanvas, mats, group, dispose, windows, birds, graphics };
 }
 
 // Ambient birds: one instanced mesh, 26 birds circling in 3 flocks.

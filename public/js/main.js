@@ -9,6 +9,7 @@ import { ST, PLAYER, WEAPONS, AMMO_TYPES, RARITY, STREAKS, ATTACHMENTS, LOADOUTS
 import { generateMap, MAPS } from '../../shared/map.js';
 import { World } from '../../shared/physics.js';
 import { buildWorld, createEnvironment } from './scene.js';
+import { installPCSS, createGTAOPass } from './graphics.js';
 import { Soldier, loadRig } from './models.js';
 import { loadCars } from './vehicles.js';
 import { Cars, CAR_NAMES } from './cars.js';
@@ -39,7 +40,7 @@ const store = {
 };
 const params = new URLSearchParams(location.search);
 const settings = { name: '', mode: 'solo', diff: 'regular', variant: 'br', mapId: 'kestrel', room: '', quality: 'auto', weather: 'auto', sens: 1, adsSens: 0.75, vol: 0.7, voice: true, fov: 72, colorblind: false, bright: 1, mute: false, touchScale: 1, touchOpacity: 0.9, aimAssist: 0.4, leftHand: false, gyro: false, onboarded: false, charType: 'male', costume: 0, chute: 0, ...store.get() };
-for (const k of ['room', 'mode', 'diff', 'quality', 'name', 'variant', 'mapId']) if (params.has(k)) settings[k] = params.get(k);
+for (const k of ['room', 'mode', 'diff', 'quality', 'name', 'variant', 'mapId', 'weather']) if (params.has(k)) settings[k] = params.get(k);
 if (!MAPS[settings.mapId]) settings.mapId = 'kestrel';
 if (!settings.name) settings.name = 'Operator' + Math.floor(100 + Math.random() * 900);
 let saveTimer = 0;
@@ -53,7 +54,7 @@ addEventListener('keydown', () => { lastUiInput = performance.now(); });
 const G = { screen: 'loading', overlay: null, me: null, squad: [], pings: [], dead: false, offset: 0, mvAcc: 0, pendingFall: 0, mapAcc: 0, car: null };
 const gun = { burstLeft: 0, key: '', id: null, rarity: 0, cur: 0, ammo: 0, nextShot: 0, reloadUntil: 0, reloadStart: 0, switchUntil: 0, lastShot: -9, bloom: 0, lockCurUntil: 0, noSprintUntil: 0, meleeUntil: 0, kick: 0, kickYaw: 0, shots: 0, fovKick: 0 };
 
-let renderer, scene, camera, composer, vmPass, map, world, env, built, effects, sound, input, local, hud, entities, cars, vm, selfSoldier;
+let renderer, scene, camera, composer, vmPass, bloomPass, gtaoPass, map, world, env, built, effects, sound, input, local, hud, entities, cars, vm, selfSoldier;
 let ws = null;
 let level = 2;
 const fwd = new V3(), tmp = new V3(), tmp2 = new V3();
@@ -68,11 +69,12 @@ async function boot() {
   await new Promise((r) => setTimeout(r, 80));
   await Promise.all([loadRig(), loadCars()]);
   bootProgress(38, 'Starting renderer…');
+  installPCSS(); // Ultra soft shadows (blocker-search PCSS chunk)
   renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.domElement.tabIndex = 0;
   $('game').append(renderer.domElement);
   scene = new THREE.Scene();
@@ -105,9 +107,10 @@ async function boot() {
   bootProgress(96, 'Opening menu…');
   bindMenus();
   setScreen('menu');
+  if (params.has('cam')) { $('menu')?.classList.add('hidden'); document.body.classList.add('bt-qa-cam'); }
   schedulePreload();
   $('loading').classList.add('hidden');
-  window.__bt = { G, gun, local, entities, cars, effects, input, camera, settings, send, renderer, sound, map, setMap };
+  window.__bt = { G, gun, local, entities, cars, effects, input, camera, settings, send, renderer, sound, map, setMap, get built() { return built; }, get level() { return level; }, scene, get composer() { return composer; }, get env() { return env; } };
   requestAnimationFrame(frame);
 }
 
@@ -153,7 +156,25 @@ function applyQuality(q) {
   // high: 4096 shadow map over a tighter frustum (~2.3cm texels);
   // medium keeps a real shadow map but smaller; low drops shadows entirely
   env.setShadows(q >= 3 ? 4096 : q === 2 ? 4096 : q === 1 ? 1536 : 0, q >= 2 ? 47 : 55);
+  // Ultra: PCSS soft shadows (BasicShadowMap path carries raw depth for the
+  // blocker search; see graphics.js). High/Medium: PCF. Switching the type
+  // recompiles shadow-receiving programs once.
+  const wantShadowType = q >= 3 ? THREE.BasicShadowMap : THREE.PCFShadowMap;
+  if (renderer.shadowMap.type !== wantShadowType) {
+    renderer.shadowMap.type = wantShadowType;
+    env.sun.shadow.map?.dispose(); env.sun.shadow.map = null;
+    for (const root of [scene, vm.scene]) root.traverse((o) => {
+      const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+      for (const m of ms) m.needsUpdate = true;
+    });
+    for (const e of mapCache.values()) e.built.group.traverse((o) => {
+      const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+      for (const m of ms) m.needsUpdate = true;
+    });
+  }
+  env.sun.shadow.radius = q >= 3 ? 6 : 2.5; // PCSS light size on Ultra
   built.grass.setRadius(q >= 3 ? 62 : q === 2 ? 46 : q === 1 ? 30 : 0);
+  built.graphics?.setQuality(q);
   // anisotropy by quality across every live texture (ground, buildings,
   // water, models) — grazing-angle ground/walls stay sharp on high
   const aniso = Math.min(q >= 2 ? 16 : q === 1 ? 8 : 4, renderer.capabilities.getMaxAnisotropy());
@@ -170,17 +191,28 @@ function applyQuality(q) {
     });
   } }
   if (q >= 2 && !composer) {
-    const target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
+    // depth texture on the composer buffers feeds the GTAO pass (Ultra)
+    const target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, {
+      type: THREE.HalfFloatType, samples: 4,
+      depthTexture: new THREE.DepthTexture(innerWidth, innerHeight),
+    });
     composer = new EffectComposer(renderer, target);
     composer.addPass(new RenderPass(scene, camera));
+    gtaoPass = createGTAOPass(camera); // horizon-integral AO, Ultra only
+    composer.addPass(gtaoPass);
     vmPass = new RenderPass(vm.scene, vm.camera);
     vmPass.clear = false;
     vmPass.clearDepth = true;
     composer.addPass(vmPass);
-    // threshold below the sun disc / muzzle flash / glints, above lit walls
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.38, 0.55, 0.85));
+    // threshold below the sun disc / muzzle flash / lantern cores, above lit walls
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.38, 0.55, 0.85);
+    composer.addPass(bloomPass);
     composer.addPass(new ShaderPass(GRADE_SHADER));
     composer.addPass(new OutputPass());
+  }
+  if (composer) { // preset toggles are real: GTAO/bloom strength follow quality
+    gtaoPass.enabled = q >= 3;
+    bloomPass.strength = q >= 3 ? 0.52 : 0.38;
   }
   resize();
 }
@@ -227,6 +259,7 @@ function activateMap(mapId) {
   entities?.setMap?.(map, world);
   cars?.setMap?.(map, world);
   built.grass.setRadius(level >= 3 ? 62 : level === 2 ? 46 : level === 1 ? 30 : 0);
+  built.graphics?.setQuality(level);
   if (window.__bt) window.__bt.map = map;
 }
 function mapLoading(on, label) {
@@ -510,7 +543,7 @@ function renderSection(name = 'play') {
     const kills = Math.min(10, st.dailyKills ?? 0);
     el.innerHTML = `<h3>MISSIONS</h3><div class="mission-row"><span><b>Daily eliminations</b><br><small>Defeat operators in any mode</small></span><strong>${kills}/10</strong></div><div class="mission-row"><span><b>${daily.name}</b><br><small>${daily.desc}</small></span><strong>TODAY</strong></div><div class="mission-row"><span><b>Training discipline</b><br><small>Use Training Range to test recoil and attachments</small></span><strong>OPEN</strong></div>`;
   } else if (name === 'profile') el.innerHTML = `<h3>PROFILE</h3>${grid([[settings.name, `Level ${st.level ?? 1} · ${st.xp ?? 0} XP`], ['Matches', `${st.matches ?? 0} played · ${st.wins ?? 0} wins`], ['Combat', `${st.kills ?? 0} kills · ${st.damage ?? 0} damage`], ['Storage', 'Local browser profile, no account']])}`;
-  else if (name === 'settings') el.innerHTML = `<h3>SETTINGS</h3>${grid([['Graphics', settings.quality.toUpperCase() + ' preset'], ['Weather', settings.weather.toUpperCase()], ['Sensitivity', `Hip ${settings.sens} · ADS ${settings.adsSens}`], ['Mobile', `Buttons ${Math.round((settings.touchScale??1)*100)}% · Aim assist ${Math.round((settings.aimAssist??0.4)*100)}%`]])}<p>Graphics/weather on left. Pause in match for sensitivity, audio, touch size/opacity, left-handed and gyro.</p>`;
+  else if (name === 'settings') el.innerHTML = `<h3>SETTINGS</h3>${grid([['Graphics', settings.quality.toUpperCase() + ' preset'], ['Weather', settings.weather.toUpperCase()], ['Sensitivity', `Hip ${settings.sens} · ADS ${settings.adsSens}`], ['Mobile', `Buttons ${Math.round((settings.touchScale??1)*100)}% · Aim assist ${Math.round((settings.aimAssist??0.4)*100)}%`]])}<p>Graphics: LOW/MEDIUM = fractal forest, cliffs, flow water, mist, lanterns. HIGH adds bloom, planar-reflection pool, volumetric shafts. ULTRA adds PCSS soft shadows + GTAO. Weather on left. Pause in match for sensitivity, audio, touch size/opacity, left-handed and gyro.</p>`;
   else el.innerHTML = `<h3>PLAY · OPERATIONS CENTER</h3>${grid([['Deploy', `${settings.variant.toUpperCase()} · ${MAPS[settings.mapId]?.name ?? ''}`], ['Squad', settings.mode.toUpperCase()], ['Room', settings.room || 'Public matchmaking'], ['Daily event', daily.name]])}<p><b>DEPLOY</b> is fastest route into match. Same room code joins friends.</p>`;
 }
 function bindMenus() {
@@ -1716,7 +1749,15 @@ function gameFrame(dt, t) {
   updateHud(dt, t, inGas, firstPerson);
 }
 
+const QA_CAM = params.has('cam') ? params.get('cam').split(',').map(Number) : null;
 function menuFrame(dt, t) {
+  if (QA_CAM && QA_CAM.length === 6 && QA_CAM.every(Number.isFinite)) {
+    camera.position.set(QA_CAM[0], QA_CAM[1], QA_CAM[2]);
+    camera.lookAt(QA_CAM[3], QA_CAM[4], QA_CAM[5]);
+    if (camera.fov !== 68) { camera.fov = 68; camera.updateProjectionMatrix(); }
+    env.update(dt, t, camera, tmp2.copy(camera.position), false);
+    return;
+  }
   if (G.screen !== 'end') {
     const a = t * 0.028 + 0.6;
     camera.position.set(Math.cos(a) * 250, 92 + Math.sin(t * 0.07) * 14, Math.sin(a) * 250);
@@ -1758,13 +1799,14 @@ function frame() {
   if (G.screen === 'game') gameFrame(dt, t);
   else menuFrame(dt, t);
   built.birds?.update(t);
+  built.graphics?.update(t, camera, env.night ? 1 : 0);
   effects.setScale((renderer.domElement.height / 2) / Math.tan((camera.fov * DEG) / 2));
   effects.update(dt, t, camera.position);
   built.grass.update(t, camera.position.y - map.height(camera.position.x, camera.position.z) < 40 ? camera.position : tmp2.set(1e5, 0, 1e5));
 
   const st = local.state;
   const showGun = G.screen === 'game' && !!G.me && !G.car && (st === ST.GROUND || st === ST.GULAG) && !G.scoped;
-  if (level === 2 && composer && G.screen === 'game') {
+  if (level >= 2 && composer && (G.screen === 'game' || params.has('cam'))) {
     vmPass.enabled = showGun;
     composer.render(dt);
   } else {

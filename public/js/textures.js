@@ -304,6 +304,97 @@ const tiles = () => paint('#7a3527', (g) => {
   speckle(g, 256, 256, 2000, 0.18);
 });
 
+
+// ---- procedural wood / bark / moss (graphics pass v1.5) ----
+// Wood grain: long fibres + growth-ring cathedral arcs + knots, drawn
+// wrapped in x so planks/logs tile without a visible seam.
+const woodGrain = (base = '#7d5a36') => paint(base, (g) => {
+  for (let i = 0; i < 90; i++) { // long grain fibres
+    const y = rng() * 256, dark = rng() < 0.62;
+    g.strokeStyle = dark ? `rgba(46,26,10,${0.10 + rng() * 0.22})` : `rgba(255,214,160,${0.06 + rng() * 0.12})`;
+    g.lineWidth = 0.6 + rng() * 1.8;
+    for (const oy of [-256, 0, 256]) {
+      g.beginPath(); g.moveTo(-8, y + oy);
+      g.bezierCurveTo(70, y + oy + (rng() - 0.5) * 7, 180, y + oy + (rng() - 0.5) * 7, 264, y + oy + (rng() - 0.5) * 4);
+      g.stroke();
+    }
+  }
+  for (let i = 0; i < 5; i++) { // cathedral growth arcs
+    const cx = rng() * 256, cy = rng() * 256;
+    for (let r = 8; r < 64; r += 6 + rng() * 5) {
+      g.strokeStyle = `rgba(52,30,12,${0.20 - r * 0.002})`; g.lineWidth = 1.1;
+      g.beginPath(); g.ellipse(cx, cy, r * 2.1, r * 0.62, 0, 0, 7); g.stroke();
+    }
+  }
+  for (let i = 0; i < 3; i++) { // knots
+    const kx = rng() * 256, ky = rng() * 256;
+    for (let r = 9; r > 0; r -= 2) {
+      g.strokeStyle = `rgba(40,22,8,${0.3 + (9 - r) * 0.05})`; g.lineWidth = 1.4;
+      g.beginPath(); g.ellipse(kx, ky, r * 1.7, r, 0, 0, 7); g.stroke();
+    }
+    g.fillStyle = 'rgba(26,14,5,0.9)';
+    g.beginPath(); g.ellipse(kx, ky, 2.6, 1.7, 0, 0, 7); g.fill();
+  }
+  speckle(g, 256, 256, 2200, 0.10);
+});
+
+// Bark: deep vertical fissures with raised plates and moss creeping in
+// from the shaded side. The relief pass turns fissures into bump.
+const barkTex = () => paint('#4e3a28', (g) => {
+  for (let i = 0; i < 46; i++) { // raised bark plates
+    const x = rng() * 256, y = rng() * 256, w = 12 + rng() * 26, h = 34 + rng() * 90;
+    const l = 24 + rng() * 22;
+    for (const ox of [-256, 0, 256]) for (const oy of [-256, 0, 256]) {
+      const gr = g.createLinearGradient(x + ox, 0, x + ox + w, 0);
+      gr.addColorStop(0, `hsl(${22 + rng() * 10},34%,${l * 0.55}%)`);
+      gr.addColorStop(0.45, `hsl(${24 + rng() * 10},36%,${l}%)`);
+      gr.addColorStop(1, `hsl(${20 + rng() * 8},32%,${l * 0.5}%)`);
+      g.fillStyle = gr;
+      g.beginPath(); g.roundRect(x + ox, y + oy, w, h, 7); g.fill();
+    }
+  }
+  for (let i = 0; i < 60; i++) { // fissure cracks running down the trunk
+    let x = rng() * 256, y = rng() * 256;
+    g.strokeStyle = `rgba(12,7,3,${0.5 + rng() * 0.4})`; g.lineWidth = 1 + rng() * 2.4;
+    for (const ox of [-256, 0, 256]) {
+      let cx = x + ox, cy = y - 40;
+      g.beginPath(); g.moveTo(cx, cy);
+      for (let k = 0; k < 8; k++) g.lineTo((cx += (rng() - 0.5) * 7), (cy += 16 + rng() * 16));
+      g.stroke();
+    }
+  }
+  blotches(g, 256, 256, 26, 'rgba(74,104,44,0.34)', 8, 42); // moss in the fissures
+  blotches(g, 256, 256, 14, 'rgba(110,140,62,0.26)', 5, 24);
+  speckle(g, 256, 256, 3600, 0.16);
+});
+
+// Cracked rock with moss: strata bands, a Voronoi-ish crack web (dark
+// polylines) and moss patches pooling in the low spots. Also exported as
+// the displacement source for cliff panels (graphics.js).
+const mossRockTex = () => paint('#77705f', (g) => {
+  for (let y = 0; y < 256; y += 18 + rng() * 22) { // strata
+    g.fillStyle = `rgba(${rng() < 0.5 ? '40,36,28' : '214,204,182'},${0.07 + rng() * 0.12})`;
+    g.fillRect(0, y, 256, 5 + rng() * 13);
+  }
+  blotches(g, 256, 256, 40, 'rgba(52,48,40,0.22)', 14, 66);
+  blotches(g, 256, 256, 26, 'rgba(226,218,196,0.13)', 10, 48);
+  for (let i = 0; i < 260; i++) { // exposed aggregate
+    const v = 80 + rng() * 120;
+    g.fillStyle = `rgba(${v},${v * 0.96},${v * 0.86},${0.3 + rng() * 0.45})`;
+    g.beginPath(); g.arc(rng() * 256, rng() * 256, 0.8 + rng() * 2.6, 0, 7); g.fill();
+  }
+  cracks(g, 26, 0.5); // the crack web displacement carves along
+  cracks(g, 14, 0.32);
+  blotches(g, 256, 256, 34, 'rgba(66,96,40,0.40)', 10, 52); // moss
+  blotches(g, 256, 256, 20, 'rgba(122,152,66,0.30)', 6, 30);
+  for (let i = 0; i < 900; i++) { // moss speckle tufts
+    g.fillStyle = `rgba(${60 + rng() * 60},${100 + rng() * 60},36,${0.25 + rng() * 0.4})`;
+    g.fillRect(rng() * 256, rng() * 256, 1 + rng() * 3, 1 + rng() * 2);
+  }
+  streaks(g, 14, '44,52,30', 0.20, 130); // damp algae weep
+  speckle(g, 256, 256, 4200, 0.15);
+});
+
 // name -> [factory, metres per repeat, roughness, metalness]
 const DEFS = {
   concrete: [() => concrete('#98968f'), 3, 0.92, 0],
@@ -316,9 +407,11 @@ const DEFS = {
   white: [() => plaster('#cfd2d0'), 3.2, 0.7, 0.05],
   olive: [() => plaster('#777b58'), 3, 0.9, 0],
   brick: [brick, 2.4, 0.92, 0],
-  wood: [() => planks('#80603c', true), 2.4, 0.85, 0],
+  wood: [() => woodGrain('#7d5a36'), 2.4, 0.82, 0],
+  bark: [barkTex, 1.6, 0.97, 0],
+  mossrock: [mossRockTex, 2.6, 0.96, 0],
   barn: [() => planks('#8a3a2c', true), 2.4, 0.85, 0],
-  log: [() => planks('#6b4a2c'), 1.5, 0.95, 0],
+  log: [barkTex, 1.5, 0.97, 0],
   corrugated: [() => corrugated('#8a9297'), 2.4, 0.55, 0.45],
   corrugated_red: [() => corrugated('#8f4a38'), 2.4, 0.6, 0.35],
   roofmetal: [() => corrugated('#66727a'), 2.4, 0.5, 0.5],
@@ -353,7 +446,7 @@ const DEFS = {
   rubber: [() => metal('#161616'), 1, 0.95, 0],
   gulag_floor: [() => concrete('#77736b', false), 4, 0.9, 0],
   gulag_wall: [() => concrete('#5d5a55'), 3, 0.95, 0],
-  stone: [() => concrete('#8a8274'), 2.2, 0.95, 0],
+  stone: [mossRockTex, 2.2, 0.96, 0],
   scorched: [() => paint('#241d18', (g) => { blotches(g, 256, 256, 40, 'rgba(0,0,0,0.5)', 8, 60); blotches(g, 256, 256, 18, 'rgba(120,70,30,0.25)', 6, 40); speckle(g, 256, 256, 4200, 0.2); streaks(g, 20, '10,8,6', 0.3, 150); }), 2.4, 0.97, 0],
   sign_red: [() => metal('#a83226', 0.25), 2, 0.5, 0.25],
   sign_teal: [() => metal('#1f7a72', 0.2), 2, 0.45, 0.3],
@@ -371,7 +464,8 @@ function bumpFor(name) {
   if (/^(corrugated|cont_|roofmetal)/.test(name)) return 1.15;
   if (name === 'sandbag') return 0.85;
   if (['brick', 'rooftile'].includes(name)) return 0.6;
-  if (['wood', 'barn', 'log', 'floor', 'hay'].includes(name)) return 0.7;
+  if (['wood', 'barn', 'floor', 'hay'].includes(name)) return 0.7;
+  if (['bark', 'log', 'mossrock', 'stone'].includes(name)) return 1.15;
   if (name.startsWith('paint_')) return 0.14;
   if (['plaster', 'plaster_blue', 'white', 'olive'].includes(name)) return 0.34;
   if (['darkmetal', 'trim', 'yellow', 'rust', 'rubber', 'crate'].includes(name)) return 0.38;
